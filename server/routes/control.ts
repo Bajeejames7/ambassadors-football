@@ -33,7 +33,7 @@ const httpsUrl = z.union([z.literal(""), z.url().refine((u) => u.startsWith("htt
 
 controlRoutes.put("/control/registration", async (req, res) => {
   const user = me(req);
-  requireRealSuperAdmin(user);
+  requireSuperAdmin(user);
   const { url } = z.object({ url: httpsUrl }).parse(req.body);
   await query(
     `INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES ('registration_url', $1, $2, now())
@@ -44,12 +44,12 @@ controlRoutes.put("/control/registration", async (req, res) => {
   res.json(await registrationInfo());
 });
 
-// ---- Privilege Control (Super Admin only) ------------------------------------------------------
+// ---- Privilege Control (Admin & Super Admin equal access) --------------------------------------
 
 controlRoutes.get("/control/privileges", async (req, res) => {
-  requireRealSuperAdmin(me(req));
+  requireSuperAdmin(me(req));
   const admins = await query(
-    `SELECT u.id, u.name, u.email, u.status,
+    `SELECT u.id, u.name, u.position_title AS "positionTitle", u.email, u.status,
             coalesce((SELECT array_agg(restriction ORDER BY restriction) FROM admin_restrictions r WHERE r.user_id = u.id), '{}') AS restrictions
        FROM users u WHERE u.role = 'admin' ORDER BY u.name`,
   );
@@ -61,7 +61,7 @@ controlRoutes.get("/control/privileges", async (req, res) => {
 
 controlRoutes.put("/control/privileges/:userId", async (req, res) => {
   const actor = me(req);
-  requireRealSuperAdmin(actor);
+  requireSuperAdmin(actor);
   const id = Number(req.params.userId);
   const keys = Object.keys(RESTRICTIONS) as [Restriction, ...Restriction[]];
   const { restrictions } = z.object({ restrictions: z.array(z.enum(keys)).max(keys.length) }).parse(req.body);
@@ -81,7 +81,7 @@ controlRoutes.put("/control/privileges/:userId", async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---- Payment Configuration (Super Admin sets; Admins can read) ----------------------------------
+// ---- Payment Configuration (Admins & Super Admins have equal full control) ----------------------
 
 controlRoutes.get("/control/payment-config", async (req, res) => {
   const user = me(req);
@@ -98,7 +98,7 @@ controlRoutes.get("/control/payment-config", async (req, res) => {
        LEFT JOIN airtable_configs a ON a.intramural_id = i.id
       WHERE NOT i.archived ORDER BY i.position, i.name`,
   );
-  res.json({ canEdit: user.isRealSuperAdmin, configs: rows, registration: await registrationInfo() });
+  res.json({ canEdit: user.isSuperAdmin, configs: rows, registration: await registrationInfo() });
 });
 
 const configInput = z.object({
@@ -115,7 +115,7 @@ const configInput = z.object({
 
 controlRoutes.put("/control/payment-config/:intramuralId", async (req, res) => {
   const user = me(req);
-  requireRealSuperAdmin(user);
+  requireSuperAdmin(user);
   const id = Number(req.params.intramuralId);
   const c = configInput.parse(req.body);
   if (c.feeAmount && !c.termLabel) throw new HttpError(400, "Name the term (for example Term 1 2027) so parents know what the fee is for");
@@ -171,17 +171,24 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   const player = await one(
     `SELECT p.id, p.first_name AS "firstName", p.last_name AS "lastName", p.category AS "ageGroup", p.team,
             i.id AS "intramuralId", i.name AS "intramuralName", i.program_mode AS "programMode", i.teams,
-            to_char(i.term_start, 'YYYY-MM-DD') AS "termStart", to_char(i.term_end, 'YYYY-MM-DD') AS "termEnd"
-       FROM players p JOIN intramurals i ON i.id = p.intramural_id WHERE p.id = $1`,
+            i.location, i.dress_code AS "dressCode", i.categories, i.requirements,
+            i.session_weekday AS "sessionWeekday", to_char(i.session_start, 'HH24:MI') AS "sessionStart",
+            to_char(i.session_end, 'HH24:MI') AS "sessionEnd",
+            to_char(i.term_start, 'YYYY-MM-DD') AS "termStart", to_char(i.term_end, 'YYYY-MM-DD') AS "termEnd",
+            coalesce(a.form_url, '') AS "airtableFormUrl"
+       FROM players p JOIN intramurals i ON i.id = p.intramural_id
+       LEFT JOIN airtable_configs a ON a.intramural_id = i.id
+      WHERE p.id = $1`,
     [p.id],
   );
-  const [coaches, attendance, timeline, camps, payment] = await Promise.all([
+  const [coaches, attendance, timeline, camps, payment, updates] = await Promise.all([
     // Coaches assigned to this school who cover this child's age group (no age groups = all).
-    query(
-      `SELECT u.name FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+    query<{ name: string; positionTitle: string; intramuralRole: string }>(
+      `SELECT u.name, u.position_title AS "positionTitle", ui.intramural_role AS "intramuralRole"
+         FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
         WHERE ui.intramural_id = $1 AND u.status = 'active' AND u.role IN ('coach', 'admin')
           AND (cardinality(ui.age_groups) = 0 OR $2 = ANY(ui.age_groups))
-        ORDER BY cardinality(ui.age_groups) = 0, u.name`,
+        ORDER BY ui.intramural_role = 'coordinator' DESC, cardinality(ui.age_groups) = 0, u.name`,
       [p.intramuralId, player.ageGroup],
     ),
     query(
@@ -191,18 +198,18 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
         WHERE a.player_id = $1 AND NOT s.cancelled ORDER BY s.date DESC LIMIT 60`,
       [p.id],
     ),
-    // Coach notes and virtue milestones, newest first.
+    // Coach notes and virtue milestones, newest first, with Full Name · Position Title.
     query(
       `SELECT * FROM (
          SELECT 'feedback' AS type, f.created_at AS at, to_char(s.date, 'YYYY-MM-DD') AS "sessionDate", f.category AS title,
-                f.note AS body, f.rating, u.name AS coach
+                f.note AS body, f.rating, u.name AS coach, u.position_title AS "coachTitle"
            FROM coach_feedback f LEFT JOIN users u ON u.id = f.coach_id LEFT JOIN sessions s ON s.id = f.session_id
           WHERE f.player_id = $1 AND (f.visible_to_parent OR $2)
          UNION ALL
-         SELECT 'award', a.created_at, to_char(a.week_of, 'YYYY-MM-DD'), a.award, a.reason, NULL, u.name
+         SELECT 'award', a.created_at, to_char(a.week_of, 'YYYY-MM-DD'), a.award, a.reason, NULL, u.name, u.position_title
            FROM character_awards a LEFT JOIN users u ON u.id = a.awarded_by WHERE a.player_id = $1
          UNION ALL
-         SELECT 'virtue', v.created_at, to_char(s.date, 'YYYY-MM-DD'), v.virtue, '', v.score, u.name
+         SELECT 'virtue', v.created_at, to_char(s.date, 'YYYY-MM-DD'), v.virtue, '', v.score, u.name, u.position_title
            FROM virtue_scores v LEFT JOIN users u ON u.id = v.recorded_by LEFT JOIN sessions s ON s.id = v.session_id
           WHERE v.player_id = $1 AND v.score >= 8
        ) t ORDER BY at DESC LIMIT 60`,
@@ -216,6 +223,13 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
       [p.intramuralId, today()],
     ),
     paymentCard(p.id),
+    query(
+      `SELECT id, author_name AS "authorName", author_title AS "authorTitle", audience, title, body, urgent, created_at AS "createdAt"
+         FROM team_updates
+        WHERE intramural_id = $1 AND audience IN ('all', 'parents')
+        ORDER BY created_at DESC LIMIT 15`,
+      [p.intramuralId],
+    ),
   ]);
   const teams = (player.teams as { id: string; name: string; color: string }[]) ?? [];
   const team = player.programMode === "school" ? teams.find((t) => t.id === player.team || t.name === player.team) ?? null : null;
@@ -228,14 +242,29 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
     },
     { attended: 0, missed: 0, excused: 0 },
   );
-  const { teams: _t, ...rest } = player;
+  const { teams: _t, requirements, airtableFormUrl, location, dressCode, categories, sessionWeekday, sessionStart, sessionEnd, ...rest } = player;
   res.json({
     player: { ...rest, team: team ?? (player.team ? { id: player.team, name: player.team, color: "#0f2147" } : null) },
     coaches: coaches.map((c) => c.name),
+    coachDetails: coaches.map((c) => ({
+      name: c.name,
+      positionTitle: c.positionTitle || (c.intramuralRole === "coordinator" ? "Intramural Coordinator" : "Coach"),
+    })),
     attendance: { ...counts, total: attendance.length, sessions: attendance },
     timeline,
     camps,
     payment,
+    airtableFormUrl: airtableFormUrl || "",
+    requirements: {
+      ...(requirements ?? {}),
+      location,
+      dressCode,
+      categories,
+      sessionWeekday,
+      sessionStart,
+      sessionEnd,
+    },
+    updates,
   });
 });
 

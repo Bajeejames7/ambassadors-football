@@ -53,7 +53,26 @@ export const RESTRICTIONS = {
 export type Restriction = keyof typeof RESTRICTIONS;
 
 /** Field privileges an admin can hand to a coach (never Setup or delete controls). */
-export const COACH_GRANTABLE = ["attendance.take", "players.register", "equipment.check", "reports.generate"] as const;
+export const COACH_GRANTABLE = [
+  "attendance.take",
+  "players.register",
+  "equipment.check",
+  "reports.generate",
+] as const;
+
+/**
+ * Granular per-intramural feature privileges configured per staff member in
+ * Creator Control (Intramural Access & Privileges).
+ */
+export const INTRAMURAL_PRIVILEGES = [
+  "can_edit_schedule",
+  "can_assign_coach_roles",
+  "can_manage_players_attendance",
+  "can_post_updates",
+  "can_manage_virtues_or_events",
+  "can_view_payment_status",
+] as const;
+export type IntramuralPrivilege = (typeof INTRAMURAL_PRIVILEGES)[number];
 
 /** Only a super admin can grant this: work outside one's own country. */
 export const COUNTRY_OVERRIDE = "country.override";
@@ -70,7 +89,11 @@ export const STAFF_BASE = [
   "injuries.report",
 ] as const;
 
-export type Permission = (typeof ADMIN_PERMISSIONS)[number] | (typeof STAFF_BASE)[number] | typeof COUNTRY_OVERRIDE;
+export type Permission =
+  | (typeof ADMIN_PERMISSIONS)[number]
+  | (typeof STAFF_BASE)[number]
+  | IntramuralPrivilege
+  | typeof COUNTRY_OVERRIDE;
 
 export interface Grant {
   permission: string;
@@ -83,6 +106,7 @@ export interface Me {
   email: string;
   phone: string | null;
   name: string;
+  positionTitle: string;
   role: Role;
   status: "pending" | "active" | "suspended";
   countryId: number | null;
@@ -94,14 +118,31 @@ export interface Me {
   restrictions: Restriction[];
   /** Set when a Super Admin is previewing this parent's portal (read-only). */
   previewBy?: number;
-  /** Intramurals an admin/coach is assigned to. */
+  /** Intramurals an admin/coach (or parent) is assigned to. */
   intramurals: number[];
+  /** Per-intramural role for coaches/coordinators: intramuralId -> 'coach' | 'coordinator'. */
+  intramuralRoles: Record<number, "coach" | "coordinator">;
   /** Live (unexpired) permission grants. */
   grants: Grant[];
   /** Parents: verified children's player ids. */
   children: number[];
-  /** Parents: the intramurals their verified children play in. */
+  /** Parents: the intramurals their verified children play in (plus any explicitly assigned). */
   childIntramurals: number[];
+}
+
+export function defaultPositionTitle(role: Role, intramuralRole?: "coach" | "coordinator" | null): string {
+  if (role === "super_admin") return "Super Admin";
+  if (role === "admin") return "Admin";
+  if (role === "parent") return "Parent";
+  return intramuralRole === "coordinator" ? "Intramural Coordinator" : "Coach";
+}
+
+export function authorOf(user: Me, intramuralId?: number | null): { authorName: string; authorTitle: string } {
+  const ir = intramuralId ? user.intramuralRoles[intramuralId] : null;
+  return {
+    authorName: user.name,
+    authorTitle: user.positionTitle.trim() || defaultPositionTitle(user.role, ir),
+  };
 }
 
 export class HttpError extends Error {
@@ -147,19 +188,21 @@ export function isCreatorEmail(email: string): boolean {
 
 export async function loadMe(userId: number): Promise<(Me & { tokenVersion: number }) | null> {
   const row = await one(
-    `SELECT id, email, phone, name, role, status, country_id AS "countryId",
+    `SELECT id, email, phone, name, position_title AS "positionTitle", role, status, country_id AS "countryId",
             must_change_password AS "mustChangePassword", token_version AS "tokenVersion"
        FROM users WHERE id = $1`,
     [userId],
   );
   if (!row) return null;
   const isRealSuperAdmin = row.role === "super_admin" || isCreatorEmail(row.email);
-  // Admins and Super Admins have exactly the same powers, across every school
-  // and club (Nov 2026 decision). `isSuperAdmin` therefore means "full access":
-  // true for any active admin. Only the stored role label differs.
+  // Admins and Super Admins share identical, full-system control across every
+  // intramural/club, user onboarding, privileges, parents, and M-PESA settings.
   const isSuperAdmin = isRealSuperAdmin || (row.role === "admin" && row.status === "active");
   const [assigned, grants, kids, restricted] = await Promise.all([
-    query<{ id: number }>(`SELECT intramural_id AS id FROM user_intramurals WHERE user_id = $1`, [userId]),
+    query<{ id: number; intramuralRole: "coach" | "coordinator" }>(
+      `SELECT intramural_id AS id, intramural_role AS "intramuralRole" FROM user_intramurals WHERE user_id = $1`,
+      [userId],
+    ),
     query<Grant>(
       `SELECT permission, intramural_id AS "intramuralId", expires_at AS "expiresAt"
          FROM user_permissions WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())`,
@@ -177,17 +220,22 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
       ? query<{ restriction: Restriction }>(`SELECT restriction FROM admin_restrictions WHERE user_id = $1`, [userId])
       : Promise.resolve([]),
   ]);
+  const intramuralRoles: Record<number, "coach" | "coordinator"> = {};
+  for (const a of assigned) intramuralRoles[a.id] = a.intramuralRole;
+  const assignedIds = assigned.map((a) => a.id);
   return {
     ...row,
+    positionTitle: row.positionTitle ?? "",
     role: isRealSuperAdmin ? "super_admin" : row.role,
     isSuperAdmin,
     isRealSuperAdmin,
     restrictions: restricted.map((r) => r.restriction).filter((r) => r in RESTRICTIONS),
     status: isRealSuperAdmin ? "active" : row.status,
-    intramurals: assigned.map((a) => a.id),
+    intramurals: assignedIds,
+    intramuralRoles,
     grants,
     children: kids.map((k) => k.id),
-    childIntramurals: [...new Set(kids.map((k) => k.intramuralId))],
+    childIntramurals: [...new Set([...kids.map((k) => k.intramuralId), ...(row.role === "parent" ? assignedIds : [])])],
   };
 }
 
@@ -294,12 +342,26 @@ export function canSeeIntramural(user: Me, ref: IntramuralRef): boolean {
   return ref.countryId === user.countryId || hasGrant(user, COUNTRY_OVERRIDE, null);
 }
 
+/** Equivalent permissions so canonical granular checkboxes and legacy keys stay in sync. */
+const PERMISSION_ALIASES: Partial<Record<Permission, readonly string[]>> = {
+  "schedules.edit": ["can_edit_schedule"],
+  "can_edit_schedule": ["schedules.edit"],
+  "roles.assign": ["can_assign_coach_roles"],
+  "can_assign_coach_roles": ["roles.assign"],
+  "attendance.take": ["can_manage_players_attendance"],
+  "players.register": ["can_manage_players_attendance"],
+  "can_manage_players_attendance": ["attendance.take", "players.register"],
+  "can_view_payment_status": ["payments.manage"],
+};
+
 /** Can this person do `permission` in this intramural? */
 export function can(user: Me, permission: Permission, ref: IntramuralRef): boolean {
   if (user.isSuperAdmin) return !revokedForAdmin(user, permission);
   if (user.role === "parent" || !canSeeIntramural(user, ref)) return false;
   if ((STAFF_BASE as readonly string[]).includes(permission)) return true;
-  return hasGrant(user, permission, ref.id);
+  if (hasGrant(user, permission, ref.id)) return true;
+  const aliases = PERMISSION_ALIASES[permission];
+  return aliases ? aliases.some((a) => hasGrant(user, a, ref.id)) : false;
 }
 
 function revokedForAdmin(user: Me, permission: string): boolean {

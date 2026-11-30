@@ -1,25 +1,27 @@
 import { query, type Queryable, getPool } from "../db.js";
 
 export interface NotificationInput {
-  kind: "injury" | "payment" | "schedule" | "approval" | "award" | "privileges" | "general";
+  kind: "injury" | "payment" | "schedule" | "approval" | "award" | "privileges" | "update" | "general";
   title: string;
   body?: string;
   link?: string;
   urgent?: boolean;
+  authorName?: string;
+  authorTitle?: string;
 }
 
 export async function notify(userIds: number[], n: NotificationInput, client: Queryable = getPool()): Promise<void> {
   const ids = [...new Set(userIds)];
   if (ids.length === 0) return;
   await query(
-    `INSERT INTO notifications (user_id, kind, title, body, link, urgent)
-     SELECT unnest($1::int[]), $2, $3, $4, $5, $6`,
-    [ids, n.kind, n.title, n.body ?? "", n.link ?? "", n.urgent ?? false],
+    `INSERT INTO notifications (user_id, kind, title, body, link, urgent, author_name, author_title)
+     SELECT unnest($1::int[]), $2, $3, $4, $5, $6, $7, $8`,
+    [ids, n.kind, n.title, n.body ?? "", n.link ?? "", n.urgent ?? false, n.authorName ?? "", n.authorTitle ?? ""],
     client,
   );
 }
 
-/** Verified parents of a player. */
+/** Verified parents with a child in (or explicitly assigned to) an intramural. */
 export async function parentsOf(playerId: number, client: Queryable = getPool()): Promise<number[]> {
   const rows = await query<{ id: number }>(
     `SELECT parent_id AS id FROM parent_children WHERE player_id = $1 AND verified_at IS NOT NULL`,
@@ -29,11 +31,26 @@ export async function parentsOf(playerId: number, client: Queryable = getPool())
   return rows.map((r) => r.id);
 }
 
-/** Verified parents with a child in an intramural. */
+/** Verified parents with a child in an intramural (plus parents explicitly assigned to that intramural). */
 export async function parentsInIntramural(intramuralId: number): Promise<number[]> {
   const rows = await query<{ id: number }>(
     `SELECT DISTINCT pc.parent_id AS id FROM parent_children pc JOIN players p ON p.id = pc.player_id
-      WHERE p.intramural_id = $1 AND pc.verified_at IS NOT NULL`,
+      WHERE p.intramural_id = $1 AND pc.verified_at IS NOT NULL
+     UNION
+     SELECT ui.user_id AS id FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+      WHERE ui.intramural_id = $1 AND u.role = 'parent' AND u.status = 'active'`,
+    [intramuralId],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** Active coaches/coordinators assigned to an intramural plus all active admins/super_admins. */
+export async function staffInIntramural(intramuralId: number): Promise<number[]> {
+  const rows = await query<{ id: number }>(
+    `SELECT ui.user_id AS id FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+      WHERE ui.intramural_id = $1 AND u.role IN ('coach', 'admin', 'super_admin') AND u.status = 'active'
+     UNION
+     SELECT u.id FROM users u WHERE u.role IN ('admin', 'super_admin') AND u.status = 'active'`,
     [intramuralId],
   );
   return rows.map((r) => r.id);

@@ -5,11 +5,11 @@ import { Award, CheckCircle2, HeartPulse, UserPlus, Wallet } from "lucide-react"
 import { api } from "../lib/api";
 import { cached } from "../lib/offline";
 import { useUpcoming } from "../lib/queries";
-import { dateRange, dateTime12, money, sessionLabel, shortDate, VIRTUE_LABELS } from "../lib/format";
+import { dateRange, dateTime12, formatAuthor, money, sessionLabel, shortDate, VIRTUE_LABELS } from "../lib/format";
 import { Crest, Empty, ErrorNote, FixtureBoard, PageTitle, SectionTitle, Spinner } from "../components/ui";
 import { VirtueRadar } from "../components/VirtueRadar";
 import { useAuth } from "../lib/auth";
-import { AttendanceCard, CoachTimeline, PaymentCard, Placement, type Overview } from "../components/ChildProgress";
+import { AttendanceCard, CoachTimeline, PaymentCard, Placement, RequirementsCard, UpdatesCard, type Overview } from "../components/ChildProgress";
 import { RegisterChildButton } from "./Portal";
 
 export interface Child {
@@ -158,7 +158,7 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
               <p className="font-bold text-navy">{child.firstName} picked up {j.severity === "knock" ? "a knock" : `a ${j.severity} injury`}{j.bodyPart ? ` (${j.bodyPart})` : ""}</p>
               <p className="mt-1 text-[15px] text-ink">{j.description}</p>
               {j.actionTaken && <p className="mt-1 text-sm text-slate">What the coach did: {j.actionTaken}</p>}
-              <p className="mt-1 text-xs text-slate">Reported by {j.reportedBy ?? "a coach"}, {dateTime12(j.createdAt)}</p>
+              <p className="mt-1 text-xs text-slate">Reported by {formatAuthor(j.reportedBy, j.reportedByTitle) || "a coach"}, {dateTime12(j.createdAt)}</p>
               {!preview && <button className="btn-ghost mt-3" onClick={() => acknowledge(j.id)}><CheckCircle2 className="h-4 w-4" /> I've seen this</button>}
             </div>
           </div>
@@ -171,8 +171,16 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
         <>
           <SectionTitle>Program & team</SectionTitle>
           <Placement o={overview.data} />
-          <SectionTitle>Payment</SectionTitle>
+          <SectionTitle>Payment & registration</SectionTitle>
           <PaymentCard o={overview.data} childName={child.firstName} preview={preview} onPaid={paid} />
+          {(overview.data.updates?.length ?? 0) > 0 && (
+            <>
+              <SectionTitle>Team updates & alerts</SectionTitle>
+              <UpdatesCard o={overview.data} />
+            </>
+          )}
+          <SectionTitle>Intramural requirements</SectionTitle>
+          <RequirementsCard o={overview.data} />
           <SectionTitle>Attendance</SectionTitle>
           <AttendanceCard o={overview.data} />
         </>

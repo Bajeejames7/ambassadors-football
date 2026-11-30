@@ -3,20 +3,32 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, UserMinus, UserPlus, X } from "lucide-react";
 import { api } from "../lib/api";
 import { type Intramural } from "../lib/queries";
-import { AGE_GROUPS, dateTime12, money, PERMISSION_LABELS, time12, WEEKDAYS } from "../lib/format";
+import { AGE_GROUPS, INTRAMURAL_PRIVILEGE_META, dateTime12, formatAuthor, money, PERMISSION_LABELS, time12, WEEKDAYS } from "../lib/format";
 import { Empty, ErrorNote, Modal, Notice, SectionTitle, Spinner } from "../components/ui";
 import { ScheduleEditor } from "./Staff";
 
-const GRANTABLE = ["attendance.take", "players.register", "equipment.check", "reports.generate"];
+const GRANTABLE = [
+  ...INTRAMURAL_PRIVILEGE_META.map((p) => p.key),
+  "attendance.take",
+  "players.register",
+  "equipment.check",
+  "reports.generate",
+];
 
 // ---- Setup -----------------------------------------------------------------------------------
 
 export function SetupTab({ i }: { i: Intramural }) {
   const qc = useQueryClient();
   const canEdit = i.myPermissions.includes("schedules.edit");
+  const req = i.requirements ?? {};
   const [f, setF] = useState({
     name: i.name, shortCode: i.shortCode, color: i.color, coordinatorName: i.coordinatorName, sessionWeekday: i.sessionWeekday,
     sessionStart: i.sessionStart, sessionEnd: i.sessionEnd, location: i.location, dressCode: i.dressCode, programMode: i.programMode,
+    reqKit: req.kit ?? "",
+    reqGearRules: req.gearRules ?? "",
+    reqArrivalTime: req.arrivalTime ?? "",
+    reqFieldRules: req.fieldRules ?? "",
+    reqNotes: req.notes ?? "",
   });
   const [schedule, setSchedule] = useState(i.defaultSchedule);
   const [roles, setRoles] = useState(i.defaultRoles.join("\n"));
@@ -27,7 +39,21 @@ export function SetupTab({ i }: { i: Intramural }) {
     try {
       await api(`/intramurals/${i.id}`, {
         method: "PATCH",
-        body: { ...f, defaultSchedule: schedule.filter((r) => r.activity.trim()), defaultRoles: lines(roles), categories: lines(categories) },
+        body: {
+          name: f.name, shortCode: f.shortCode, color: f.color, coordinatorName: f.coordinatorName,
+          sessionWeekday: f.sessionWeekday, sessionStart: f.sessionStart, sessionEnd: f.sessionEnd,
+          location: f.location, dressCode: f.dressCode, programMode: f.programMode,
+          requirements: {
+            kit: f.reqKit,
+            gearRules: f.reqGearRules,
+            arrivalTime: f.reqArrivalTime,
+            fieldRules: f.reqFieldRules,
+            notes: f.reqNotes,
+          },
+          defaultSchedule: schedule.filter((r) => r.activity.trim()),
+          defaultRoles: lines(roles),
+          categories: lines(categories),
+        },
       });
       setMsg({ tone: "good", text: `Saved. Upcoming sessions now show as "${WEEKDAYS[f.sessionWeekday]} Session".` });
       void qc.invalidateQueries();
@@ -39,11 +65,11 @@ export function SetupTab({ i }: { i: Intramural }) {
     <>
       {canEdit && (
         <form onSubmit={save} className="sheet grid gap-3">
-          <h2 className="condensed text-lg text-navy">Program type</h2>
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Program type">
+          <h2 className="condensed text-lg text-navy">Program mode</h2>
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Program mode">
             {([
-              ["school", "School", "4 Virtue Teams: team rosters, virtue points and team assignments."],
-              ["club", "Club", "Special events & camps (Summer Camp, clinics, tournaments) alongside sessions."],
+              ["school", "School mode (e.g. Rafiki Classical)", "Exclusively enables the 4 Virtue Teams: team rosters, virtue points/tally, and player assignments."],
+              ["club", "Club mode (e.g. Rosslyn Academy)", "Hides the 4 Virtue Teams and manages Special Events & Camps (Summer Camp, clinics, tournaments)."],
             ] as const).map(([mode, title, text]) => (
               <button type="button" role="radio" aria-checked={f.programMode === mode} key={mode} onClick={() => setF({ ...f, programMode: mode })}
                 className={`rounded-xl p-3 text-left ring-1 ${f.programMode === mode ? "bg-navy text-white ring-navy" : "ring-line"}`}>
@@ -55,25 +81,34 @@ export function SetupTab({ i }: { i: Intramural }) {
           <h2 className="condensed mt-2 text-lg text-navy">Regular session</h2>
           <div>
             <span className="label">Session day</span>
-            <div className="grid grid-cols-7 gap-1" role="radiogroup" aria-label="Session day">
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7" role="radiogroup" aria-label="Session day">
               {WEEKDAYS.map((d, n) => (
                 <button type="button" role="radio" aria-checked={f.sessionWeekday === n} key={d} onClick={() => setF({ ...f, sessionWeekday: n })}
-                  className={`rounded-lg py-2 text-xs font-bold ring-1 ${f.sessionWeekday === n ? "bg-navy text-white ring-navy" : "ring-line"}`}>{d.slice(0, 3)}</button>
+                  className={`min-h-11 rounded-lg py-2 text-xs font-bold ring-1 ${f.sessionWeekday === n ? "bg-navy text-white ring-navy" : "ring-line"}`}>{d.slice(0, 3)}</button>
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><label className="label" htmlFor="ss">Players arrive</label><input id="ss" type="time" className="field" value={f.sessionStart} onChange={(e) => setF({ ...f, sessionStart: e.target.value })} /><p className="mt-1 text-xs text-slate">{time12(f.sessionStart)}</p></div>
             <div><label className="label" htmlFor="se">Players leave</label><input id="se" type="time" className="field" value={f.sessionEnd} onChange={(e) => setF({ ...f, sessionEnd: e.target.value })} /><p className="mt-1 text-xs text-slate">{time12(f.sessionEnd)}</p></div>
           </div>
           <div><label className="label" htmlFor="sl">Pitch / location</label><input id="sl" className="field" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></div>
-          <div><label className="label" htmlFor="sd">Kit / dress code</label><input id="sd" className="field" value={f.dressCode} onChange={(e) => setF({ ...f, dressCode: e.target.value })} /></div>
+          <div><label className="label" htmlFor="sd">Kit / dress code (short summary)</label><input id="sd" className="field" value={f.dressCode} onChange={(e) => setF({ ...f, dressCode: e.target.value })} /></div>
+
+          <h2 className="condensed mt-2 text-lg text-navy">Custom intramural requirements</h2>
+          <p className="-mt-2 text-xs text-slate">Displayed to coaches and parents for {i.name}.</p>
+          <div><label className="label" htmlFor="rk">Required kit & uniform</label><input id="rk" className="field" placeholder="e.g. Navy training jersey, shorts, long socks, football boots" value={f.reqKit} onChange={(e) => setF({ ...f, reqKit: e.target.value })} /></div>
+          <div><label className="label" htmlFor="rg">Shin guards & water bottle rules</label><input id="rg" className="field" placeholder="e.g. Shin guards and labelled water bottle mandatory" value={f.reqGearRules} onChange={(e) => setF({ ...f, reqGearRules: e.target.value })} /></div>
+          <div><label className="label" htmlFor="ra">Arrival & pick-up timing</label><input id="ra" className="field" placeholder="e.g. Arrive 10 minutes early; release at main security gate" value={f.reqArrivalTime} onChange={(e) => setF({ ...f, reqArrivalTime: e.target.value })} /></div>
+          <div><label className="label" htmlFor="rf">Field rules</label><textarea id="rf" className="field" rows={2} placeholder="e.g. Turf trainers only; check in with age-group coach before entering pitch" value={f.reqFieldRules} onChange={(e) => setF({ ...f, reqFieldRules: e.target.value })} /></div>
+          <div><label className="label" htmlFor="rn">Additional school / club notes</label><textarea id="rn" className="field" rows={2} value={f.reqNotes} onChange={(e) => setF({ ...f, reqNotes: e.target.value })} /></div>
+
           <ScheduleEditor value={schedule} onChange={setSchedule} />
           <div className="grid gap-3 sm:grid-cols-2">
             <div><label className="label" htmlFor="sr">Coach roles (one per line)</label><textarea id="sr" className="field" rows={5} value={roles} onChange={(e) => setRoles(e.target.value)} /></div>
-            <div><label className="label" htmlFor="sc">Age groups (one per line)</label><textarea id="sc" className="field" rows={5} value={categories} onChange={(e) => setCategories(e.target.value)} /></div>
+            <div><label className="label" htmlFor="sc">Age-group brackets (one per line)</label><textarea id="sc" className="field" rows={5} value={categories} onChange={(e) => setCategories(e.target.value)} /></div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><label className="label" htmlFor="sco">Coordinator</label><input id="sco" className="field" value={f.coordinatorName} onChange={(e) => setF({ ...f, coordinatorName: e.target.value })} /></div>
             <div><label className="label" htmlFor="scl">Colour</label><input id="scl" type="color" className="field h-11 p-1" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} /></div>
           </div>
@@ -81,10 +116,108 @@ export function SetupTab({ i }: { i: Intramural }) {
           <button className="btn-primary justify-self-start">Save setup</button>
         </form>
       )}
+      {i.myPermissions.includes("payments.manage") && <IntramuralMpesaSetup i={i} />}
       {i.myPermissions.includes("airtable.manage") && <AirtableSetup i={i} />}
       {i.myPermissions.includes("roles.assign") && <Coaches i={i} />}
       {canEdit && <EquipmentSetup i={i} />}
     </>
+  );
+}
+
+/** Admin-controlled M-PESA Payment Details right inside each intramural's Setup page. */
+function IntramuralMpesaSetup({ i }: { i: Intramural }) {
+  const qc = useQueryClient();
+  const cfg = i.paymentConfig;
+  const [f, setF] = useState({
+    termLabel: cfg?.termLabel ?? "",
+    feeAmount: cfg?.feeAmount ? String(Math.round(Number(cfg.feeAmount))) : "",
+    method: (cfg?.method ?? "paybill") as "paybill" | "till",
+    paybill: cfg?.paybill ?? "",
+    till: cfg?.till ?? "",
+    accountRefFormat: cfg?.accountRefFormat ?? "{CODE}-{CHILD}",
+    deadline: cfg?.deadline ?? "",
+    instructions: cfg?.instructions ?? "",
+  });
+  const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const example = (f.accountRefFormat || "{CODE}-{CHILD}").replaceAll("{CODE}", i.shortCode).replaceAll("{CHILD}", "AMANI").replaceAll("{ID}", "42").toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 12);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api(`/control/payment-config/${i.id}`, {
+        method: "PUT",
+        body: {
+          termLabel: f.termLabel.trim(),
+          feeAmount: f.feeAmount ? Number(f.feeAmount) : null,
+          method: f.method,
+          paybill: f.paybill.trim(),
+          till: f.till.trim(),
+          accountRefFormat: f.accountRefFormat.trim() || "{CODE}-{CHILD}",
+          deadline: f.deadline || null,
+          instructions: f.instructions,
+        },
+      });
+      setMsg({ tone: "good", text: "M-PESA payment details saved for parents." });
+      void qc.invalidateQueries({ queryKey: ["intramural", i.id] });
+      void qc.invalidateQueries({ queryKey: ["payment-config"] });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="sheet mt-4 grid gap-3">
+      <h2 className="condensed text-lg text-navy">M-PESA payment details for {i.name}</h2>
+      <p className="-mt-2 text-xs text-slate">Shown directly to parents in the Parent Portal for this intramural.</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="mp-term">{i.programMode === "club" ? "Session / camp label" : "Term label"}</label>
+          <input id="mp-term" className="field" placeholder={i.programMode === "club" ? "Summer Camp 2027" : "Term 1 2027"} value={f.termLabel} onChange={(e) => setF({ ...f, termLabel: e.target.value })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="mp-fee">Session / camp fee ({i.currency})</label>
+          <input id="mp-fee" className="field" inputMode="numeric" placeholder="3000" value={f.feeAmount} onChange={(e) => setF({ ...f, feeAmount: e.target.value.replace(/\D/g, "") })} />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr] sm:items-end">
+        <div>
+          <span className="label">M-PESA channel</span>
+          <div className="inline-flex rounded-xl bg-page p-1 ring-1 ring-line" role="radiogroup">
+            {(["paybill", "till"] as const).map((m) => (
+              <label key={m} className={`cursor-pointer rounded-lg px-3 py-2 text-sm font-bold ${f.method === m ? "bg-navy text-white" : "text-slate"}`}>
+                <input type="radio" className="sr-only" checked={f.method === m} onChange={() => setF({ ...f, method: m })} />{m === "paybill" ? "Paybill" : "Till"}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label className="label" htmlFor="mp-num">{f.method === "paybill" ? "Paybill number" : "Till number"}</label>
+          <input id="mp-num" className="field" inputMode="numeric" value={f.method === "paybill" ? f.paybill : f.till} onChange={(e) => setF({ ...f, [f.method]: e.target.value.replace(/\D/g, "") })} />
+        </div>
+      </div>
+      {f.method === "paybill" && (
+        <div>
+          <label className="label" htmlFor="mp-ref">Account reference format</label>
+          <input id="mp-ref" className="field" value={f.accountRefFormat} onChange={(e) => setF({ ...f, accountRefFormat: e.target.value })} />
+          <p className="mt-1 text-xs text-slate">Example: <strong>{example}</strong> (use {"{CODE}"}, {"{CHILD}"}, {"{ID}"})</p>
+        </div>
+      )}
+      <div>
+        <label className="label" htmlFor="mp-dl">Payment deadline</label>
+        <input id="mp-dl" type="date" className="field" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} />
+      </div>
+      <div>
+        <label className="label" htmlFor="mp-inst">Payment instructions for parents</label>
+        <textarea id="mp-inst" className="field" rows={2} placeholder="What the fee covers and payment guidance" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
+      </div>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      <button className="btn-primary justify-self-start" disabled={busy}>Save M-PESA details</button>
+    </form>
   );
 }
 
@@ -252,7 +385,12 @@ export function Coaches({ i }: { i: Intramural }) {
             <li key={u.id} className="py-3">
               <div className="flex items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold text-navy">{u.name} <span className="text-sm font-normal text-slate">{u.role === "coach" ? "Coach" : u.role === "admin" ? "Admin" : "Super Admin"}</span></p>
+                  <p className="font-bold text-navy">
+                    {formatAuthor(u.name, u.positionTitle) || u.name}{" "}
+                    <span className="text-sm font-normal text-slate">
+                      {u.role === "coach" ? (u.intramuralRole === "coordinator" ? "Coordinator" : "Coach") : u.role === "admin" ? "Admin" : "Super Admin"}
+                    </span>
+                  </p>
                   {u.email && <p className="truncate text-sm text-slate">{u.email}{u.phone ? ` · ${u.phone}` : ""}</p>}
                 </div>
                 {u.role === "coach" && p.includes("privileges.grant") && <button className="btn-ghost min-h-9" onClick={() => setEditing(u)}>Privileges</button>}
@@ -454,29 +592,54 @@ export function PaymentsTab({ i }: { i: Intramural }) {
           {balances.length === 0 && <li className="py-3 text-slate">Everyone has paid.</li>}
         </ul>
       ) : (
-        <div className="sheet overflow-x-auto !p-0">
-          <table className="w-full min-w-[640px] text-sm">
-            <thead className="border-b border-line text-left text-xs text-slate">
-              <tr>
-                <th className="px-4 py-2.5">Player</th><th className="px-2">Amount</th><th className="px-2">Status</th>
-                <th className="px-2">M-PESA receipt</th><th className="px-2">Parent phone</th><th className="px-4">Time</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {records.map((r: any) => (
-                <tr key={r.id}>
-                  <td className="px-4 py-2.5 font-semibold text-ink">{r.playerName}{r.feeTitle && <span className="block text-xs font-normal text-slate">{r.feeTitle}</span>}</td>
-                  <td className="px-2 tabular-nums">{money(Number(r.amount), i.currency)}</td>
-                  <td className="px-2"><span className={`chip ${STATUS_CHIP[r.status]}`}>{r.status}</span></td>
-                  <td className="px-2 font-mono text-xs">{r.receipt ?? (r.method === "mpesa" ? "" : r.method)}</td>
-                  <td className="px-2 tabular-nums">{r.phone ? `+${r.phone}` : ""}</td>
-                  <td className="px-4 text-xs text-slate">{dateTime12(r.completedAt ?? r.createdAt)}</td>
+        <>
+          {/* Mobile stacked payment cards */}
+          <ul className="grid gap-2 sm:hidden">
+            {records.map((r: any) => (
+              <li key={r.id} className="sheet p-3.5 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-navy">{r.playerName}</p>
+                    {r.feeTitle && <p className="text-xs text-slate">{r.feeTitle}</p>}
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-bold tabular-nums text-navy">{money(Number(r.amount), i.currency)}</p>
+                    <span className={`chip ${STATUS_CHIP[r.status]}`}>{r.status}</span>
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-slate">
+                  {r.receipt ?? (r.method === "mpesa" ? "M-PESA" : r.method)}
+                  {r.phone ? ` · +${r.phone}` : ""} · {dateTime12(r.completedAt ?? r.createdAt)}
+                </p>
+              </li>
+            ))}
+            {records.length === 0 && <li className="sheet text-slate">No payments match this filter.</li>}
+          </ul>
+          {/* Desktop table */}
+          <div className="sheet hidden overflow-x-auto !p-0 sm:block">
+            <table className="w-full text-sm">
+              <thead className="border-b border-line text-left text-xs text-slate">
+                <tr>
+                  <th className="px-4 py-2.5">Player</th><th className="px-2">Amount</th><th className="px-2">Status</th>
+                  <th className="px-2">M-PESA receipt</th><th className="px-2">Parent phone</th><th className="px-4">Time</th>
                 </tr>
-              ))}
-              {records.length === 0 && <tr><td colSpan={6} className="px-4 py-4 text-slate">No payments match this filter.</td></tr>}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {records.map((r: any) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5 font-semibold text-ink">{r.playerName}{r.feeTitle && <span className="block text-xs font-normal text-slate">{r.feeTitle}</span>}</td>
+                    <td className="px-2 tabular-nums">{money(Number(r.amount), i.currency)}</td>
+                    <td className="px-2"><span className={`chip ${STATUS_CHIP[r.status]}`}>{r.status}</span></td>
+                    <td className="px-2 font-mono text-xs">{r.receipt ?? (r.method === "mpesa" ? "" : r.method)}</td>
+                    <td className="px-2 tabular-nums">{r.phone ? `+${r.phone}` : ""}</td>
+                    <td className="px-4 text-xs text-slate">{dateTime12(r.completedAt ?? r.createdAt)}</td>
+                  </tr>
+                ))}
+                {records.length === 0 && <tr><td colSpan={6} className="px-4 py-4 text-slate">No payments match this filter.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {filter !== "unpaid" && (

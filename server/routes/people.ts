@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { COACH_GRANTABLE, HttpError, audit, can, intramuralRef, me, requirePermission, requireSee, requireStaff } from "../auth.js";
+import { COACH_GRANTABLE, INTRAMURAL_PRIVILEGES, HttpError, audit, authorOf, can, intramuralRef, me, requirePermission, requireSee, requireStaff } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { AGE_GROUPS, normalizeEmail } from "../util.js";
 import { notify } from "../lib/notify.js";
@@ -17,13 +17,14 @@ peopleRoutes.get("/intramurals/:id/people", async (req, res) => {
   const id = Number(req.params.id);
   await requireSee(user, id);
   const staff = await query(
-    `SELECT u.id, u.name, u.email, u.phone, u.role, ui.age_groups AS "ageGroups",
+    `SELECT u.id, u.name, u.position_title AS "positionTitle", u.email, u.phone, u.role,
+            ui.intramural_role AS "intramuralRole", ui.age_groups AS "ageGroups",
             coalesce((SELECT json_agg(json_build_object('permission', permission, 'intramuralId', intramural_id, 'expiresAt', expires_at))
                         FROM user_permissions up WHERE up.user_id = u.id AND (up.intramural_id IS NULL OR up.intramural_id = $1)
                          AND (up.expires_at IS NULL OR up.expires_at > now())), '[]') AS grants
        FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
-      WHERE ui.intramural_id = $1 AND u.status = 'active'
-      ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name`,
+      WHERE ui.intramural_id = $1 AND u.status = 'active' AND u.role <> 'parent'
+      ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, ui.intramural_role = 'coordinator' DESC, u.name`,
     [id],
   );
   // Contact details only for people who manage coaches.
@@ -88,21 +89,23 @@ peopleRoutes.delete("/intramurals/:id/coaches/:userId", async (req, res) => {
   res.json({ ok: true });
 });
 
+const ALL_COACH_GRANTABLE = [...COACH_GRANTABLE, ...INTRAMURAL_PRIVILEGES] as const;
+
 const privilegesInput = z.object({
   privileges: z
     .array(
       z.object({
-        permission: z.enum(COACH_GRANTABLE),
+        permission: z.enum(ALL_COACH_GRANTABLE),
         expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
       }),
     )
-    .max(COACH_GRANTABLE.length),
+    .max(ALL_COACH_GRANTABLE.length),
 });
 
 /**
- * Field privileges for one coach in one intramural (e.g. take attendance until
- * Friday). An admin can only grant what they hold themselves, and never Setup
- * or delete controls (those are not grantable at all).
+ * Field and granular intramural privileges for one coach/coordinator in one
+ * intramural. Admins can grant any of the 6 granular feature privileges or
+ * field privileges.
  */
 peopleRoutes.put("/intramurals/:id/coaches/:userId/privileges", async (req, res) => {
   const user = me(req);
@@ -121,7 +124,7 @@ peopleRoutes.put("/intramurals/:id/coaches/:userId/privileges", async (req, res)
   }
   await transaction(async (c) => {
     await c.query(`DELETE FROM user_permissions WHERE user_id = $1 AND intramural_id = $2 AND permission = ANY($3)`, [
-      targetId, id, [...COACH_GRANTABLE],
+      targetId, id, [...ALL_COACH_GRANTABLE],
     ]);
     for (const p of privileges) {
       await c.query(
@@ -133,7 +136,8 @@ peopleRoutes.put("/intramurals/:id/coaches/:userId/privileges", async (req, res)
   await notify([targetId], {
     kind: "privileges",
     title: privileges.length ? "Your field privileges changed" : "Your field privileges were removed",
-    body: privileges.map((p) => p.permission.replace(".", " ")).join(", "),
+    body: privileges.map((p) => p.permission.replace(/[._]/g, " ")).join(", "),
+    ...authorOf(user, id),
   });
   await audit(user.id, "privileges_set", { userId: targetId, intramuralId: id, privileges });
   res.json({ ok: true });

@@ -150,6 +150,7 @@ accountRoutes.get("/me", (req, res) => {
 const profileInput = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   phone: z.string().trim().min(6).max(30).optional(),
+  positionTitle: z.string().trim().max(80).optional(),
 });
 
 accountRoutes.patch("/me", async (req, res) => {
@@ -158,11 +159,15 @@ accountRoutes.patch("/me", async (req, res) => {
   const prefix = (await one(`SELECT phone_prefix AS p FROM countries WHERE id = $1`, [user.countryId]))?.p ?? "+254";
   const phone = input.phone ? normalizePhone(input.phone, prefix) : undefined;
   if (input.phone && !phone) throw new HttpError(400, "That phone number does not look right");
-  await query(`UPDATE users SET name = coalesce($2, name), phone = coalesce($3, phone) WHERE id = $1`, [
-    user.id,
-    input.name ? titleCaseName(input.name) : null,
-    phone ?? null,
-  ]).catch(duplicateMessage);
+  await query(
+    `UPDATE users SET name = coalesce($2, name), phone = coalesce($3, phone), position_title = coalesce($4, position_title) WHERE id = $1`,
+    [
+      user.id,
+      input.name ? titleCaseName(input.name) : null,
+      phone ?? null,
+      user.role !== "parent" && input.positionTitle !== undefined ? input.positionTitle : null,
+    ],
+  ).catch(duplicateMessage);
   res.json(await loadMe(user.id));
 });
 

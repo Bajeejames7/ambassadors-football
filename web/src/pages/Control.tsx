@@ -201,7 +201,7 @@ function ConfigCard({ c, canEdit }: { c: Config; canEdit: boolean }) {
             <p className="font-bold text-navy">{c.name}</p>
             <span className="text-sm text-slate">{c.feeAmount ? `${money(Number(c.feeAmount), c.currency)} · ${c.termLabel}` : "No fee set"}</span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor={`t-${c.intramuralId}`}>{c.programMode === "club" ? "Camp or term" : "Term"}</label>
               <input id={`t-${c.intramuralId}`} className="field" placeholder={c.programMode === "club" ? "Summer Camp 2027" : "Term 1 2027"} value={f.termLabel} onChange={(e) => set("termLabel", e.target.value)} />
@@ -211,7 +211,7 @@ function ConfigCard({ c, canEdit }: { c: Config; canEdit: boolean }) {
               <input id={`a-${c.intramuralId}`} className="field" inputMode="numeric" placeholder="3000" value={f.feeAmount} onChange={(e) => set("feeAmount", e.target.value.replace(/\D/g, ""))} />
             </div>
           </div>
-          <div className="grid grid-cols-[auto_1fr] items-end gap-2">
+          <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr]">
             <div>
               <span className="label">Paid to</span>
               <div className="inline-flex rounded-xl bg-page p-1 ring-1 ring-line" role="radiogroup" aria-label="M-PESA method">

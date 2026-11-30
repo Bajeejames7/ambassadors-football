@@ -22,7 +22,19 @@ export function StaffHome() {
   const first = me!.name.split(" ")[0];
   return (
     <>
-      <PageTitle banner title={`Hello, ${first}`} sub={me!.role === "super_admin" ? "Super Admin · every school and club" : me!.role === "admin" ? "Admin · every school and club" : "Coach"} />
+      <PageTitle
+        banner
+        title={`Hello, ${first}`}
+        sub={
+          me!.positionTitle
+            ? `${me!.positionTitle}${me!.isSuperAdmin ? " · every school and club" : ""}`
+            : me!.role === "super_admin"
+              ? "Super Admin · every school and club"
+              : me!.role === "admin"
+                ? "Admin · every school and club"
+                : "Coach"
+        }
+      />
       {items.length === 0 ? (
         <div className="sheet">
           <h2 className="condensed text-xl text-navy">You're not on a team yet</h2>
@@ -44,24 +56,24 @@ export function StaffHome() {
           <SectionTitle>Your {items.length === 1 ? "school" : "schools and clubs"}</SectionTitle>
           <ul className="grid gap-3">
             {items.map((i) => (
-              <li key={i.id} className="relative">
-                {allowed(me, "intramurals.edit") && (
-                  <button onClick={() => setEditing(i.id)} aria-label={`Edit ${i.name}`}
-                    className="absolute right-4 top-1/2 z-10 -translate-y-1/2 rounded-full bg-page px-3 py-1.5 text-sm font-semibold text-navy ring-1 ring-line hover:bg-white">
-                    <Pencil className="mr-1 inline h-3.5 w-3.5" aria-hidden />Edit
-                  </button>
-                )}
-                <Link to={`/i/${i.id}`} className="sheet flex items-center gap-3 pr-28 hover:ring-brand">
+              <li key={i.id} className="sheet flex items-center gap-3 p-3.5 hover:ring-brand sm:p-4">
+                <Link to={`/i/${i.id}`} className="flex min-w-0 flex-1 items-center gap-3">
                   <Crest i={i} size={46} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[17px] font-bold text-navy">{i.name}</p>
-                    <p className="text-sm text-slate">
+                    <p className="truncate text-[16px] font-bold text-navy sm:text-[17px]">{i.name}</p>
+                    <p className="truncate text-sm text-slate">
                       {WEEKDAYS[i.sessionWeekday]}s, {time12(i.sessionStart)}{me!.isSuperAdmin ? ` · ${i.countryName}` : ""}
                     </p>
                   </div>
                   {i.nextSession && !allowed(me, "intramurals.edit") && <span className="hidden text-sm font-semibold text-slate sm:block">Next: {shortDate(i.nextSession.date)}</span>}
-                  <ChevronRight className="h-5 w-5 text-slate" aria-hidden />
+                  {!allowed(me, "intramurals.edit") && <ChevronRight className="h-5 w-5 shrink-0 text-slate" aria-hidden />}
                 </Link>
+                {allowed(me, "intramurals.edit") && (
+                  <button onClick={() => setEditing(i.id)} aria-label={`Edit ${i.name}`}
+                    className="min-h-11 shrink-0 rounded-full bg-page px-3.5 py-2 text-sm font-semibold text-navy ring-1 ring-line hover:bg-white">
+                    <Pencil className="mr-1 inline h-3.5 w-3.5" aria-hidden />Edit
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -316,9 +328,22 @@ export function SessionsTab({ i }: { i: Intramural }) {
       </Link>
     </li>
   );
+  const canAddFixture = i.myPermissions.includes("schedules.edit") || (i.programMode === "club" && i.myPermissions.includes("can_manage_virtues_or_events"));
+  const req = i.requirements ?? {};
+  const hasReqs = Boolean(req.kit || req.gearRules || req.arrivalTime || req.fieldRules || req.notes);
   return (
     <>
-      {i.myPermissions.includes("schedules.edit") && (
+      {hasReqs && (
+        <div className="sheet mb-4 grid gap-2 text-sm">
+          <p className="condensed text-base text-navy">{i.name} requirements</p>
+          {req.kit && <p><span className="font-semibold text-navy">Kit & uniform:</span> {req.kit}</p>}
+          {req.gearRules && <p><span className="font-semibold text-navy">Shin guards & water:</span> {req.gearRules}</p>}
+          {req.arrivalTime && <p><span className="font-semibold text-navy">Arrival:</span> {req.arrivalTime}</p>}
+          {req.fieldRules && <p><span className="font-semibold text-navy">Field rules:</span> {req.fieldRules}</p>}
+          {req.notes && <p className="text-slate">{req.notes}</p>}
+        </div>
+      )}
+      {canAddFixture && (
         <button className="btn-ghost mb-3" onClick={() => setAdding(true)}><CalendarPlus className="h-4 w-4" /> {i.programMode === "club" ? "Add an event, camp or match" : "Add match or tournament"}</button>
       )}
       <ul className="grid gap-3">{upcoming.map(row)}</ul>

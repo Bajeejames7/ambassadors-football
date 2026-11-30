@@ -17,6 +17,7 @@ export interface Me {
   email: string;
   phone: string | null;
   name: string;
+  positionTitle?: string;
   role: Role;
   status: "pending" | "active" | "suspended";
   countryId: number | null;
@@ -29,6 +30,7 @@ export interface Me {
   /** Set while a Super Admin previews this parent's portal. */
   previewBy?: number;
   intramurals: number[];
+  intramuralRoles?: Record<number, "coach" | "coordinator">;
   grants: { permission: string; intramuralId: number | null; expiresAt: string | null }[];
   children: number[];
   childIntramurals: number[];

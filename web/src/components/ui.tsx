@@ -32,21 +32,26 @@ export function Notice({ tone, children }: { tone: "good" | "bad"; children: Rea
 
 export function PageTitle({ title, sub, action, banner }: { title: ReactNode; sub?: ReactNode; action?: ReactNode; banner?: boolean }) {
   if (banner) {
-    // Portal header: programme photo under navy, white text.
+    // Portal header: programme photo + subtle pitch lines under navy, white text.
     return (
-      <div className="photo-navy mb-5 flex items-end justify-between gap-3 rounded-[26px] px-5 pb-5 pt-10 text-white">
-        <div className="min-w-0">
-          <h1 className="display text-[2.1rem] sm:text-[2.6rem]">{title}</h1>
+      <div className="photo-navy relative mb-5 flex flex-wrap items-end justify-between gap-3 overflow-hidden rounded-[26px] px-4 pb-5 pt-9 text-white sm:px-5 sm:pt-10">
+        <svg className="pointer-events-none absolute -right-12 -top-8 h-48 w-48 opacity-[0.09]" viewBox="0 0 200 200" aria-hidden>
+          <circle cx="100" cy="100" r="68" fill="none" stroke="white" strokeWidth="3" />
+          <line x1="100" y1="0" x2="100" y2="200" stroke="white" strokeWidth="3" />
+          <circle cx="100" cy="100" r="4" fill="white" />
+        </svg>
+        <div className="relative min-w-0 flex-1">
+          <h1 className="display text-[2rem] sm:text-[2.6rem]">{title}</h1>
           {sub && <p className="mt-1.5 text-[15px] text-white/80">{sub}</p>}
         </div>
-        {action}
+        {action && <div className="relative shrink-0">{action}</div>}
       </div>
     );
   }
   return (
-    <div className="mb-5 flex items-end justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="display text-[2.1rem] text-navy sm:text-[2.6rem]">{title}</h1>
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h1 className="display text-[2rem] text-navy sm:text-[2.6rem]">{title}</h1>
         {sub && <p className="mt-1.5 text-[15px] text-slate">{sub}</p>}
       </div>
       {action}
@@ -143,10 +148,10 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
       className="m-0 mt-auto w-full max-w-none rounded-t-[26px] bg-white p-0 text-ink backdrop:bg-navy/50 sm:m-auto sm:max-w-md sm:rounded-[26px]"
     >
       {open && (
-        <div className="max-h-[88vh] overflow-y-auto p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="condensed text-xl text-navy">{title}</h2>
-            <button className="rounded-full p-2 hover:bg-page" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>
+        <div className="max-h-[90dvh] overflow-y-auto p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-5">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="condensed min-w-0 truncate text-xl text-navy">{title}</h2>
+            <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-page" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>
           </div>
           {children}
         </div>

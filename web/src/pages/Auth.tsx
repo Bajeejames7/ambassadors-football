@@ -12,14 +12,15 @@ import { RegisterChildButton } from "./Portal";
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="photo-navy min-h-screen bg-fixed text-white" style={{ "--photo": cssPhoto("kidsPlaying") } as CSSProperties}>
-      <div className="relative mx-auto flex min-h-screen max-w-md flex-col px-5 pb-10 pt-[calc(2.5rem+env(safe-area-inset-top))]">
-        <svg className="pointer-events-none absolute -right-24 top-8 h-80 w-80 opacity-[0.08]" viewBox="0 0 200 200" aria-hidden>
+    <div className="photo-navy min-h-[100dvh] w-full overflow-x-clip bg-fixed text-white" style={{ "--photo": cssPhoto("kidsPlaying") } as CSSProperties}>
+      <div className="relative mx-auto flex min-h-[100dvh] max-w-md flex-col px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(2rem+env(safe-area-inset-top))] sm:px-5">
+        <svg className="pointer-events-none absolute -right-24 top-8 h-80 w-80 opacity-[0.09]" viewBox="0 0 200 200" aria-hidden>
           <circle cx="100" cy="100" r="70" fill="none" stroke="white" strokeWidth="3" />
           <line x1="100" y1="0" x2="100" y2="200" stroke="white" strokeWidth="3" />
+          <circle cx="100" cy="100" r="4" fill="white" />
         </svg>
         <img src={asset("logo.jpg")} alt="" className="h-16 w-16 rounded-xl" />
-        <h1 className="display mt-6 text-[3.3rem]">Football.<br />Faith.<br />Future.</h1>
+        <h1 className="display mt-6 text-[2.8rem] sm:text-[3.3rem]">Football.<br />Faith.<br />Future.</h1>
         <p className="mt-3 text-[15px] text-white/75">
           {IN_PARENT_PORTAL ? "Parent portal: your child's sessions, progress, coach feedback and fees." : "Ambassadors Football for coaches and coordinators."}
         </p>

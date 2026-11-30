@@ -4,11 +4,12 @@ import { EditIntramuralModal } from "../components/EditIntramural";
 import { cssPhoto, photoForHubTab } from "../lib/photos";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, BookOpen, ChevronRight, Search } from "lucide-react";
+import { Award, BookOpen, ChevronRight, Megaphone, Search, Send, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { cached, enqueue, useOffline } from "../lib/offline";
-import { useIntramural, type Intramural } from "../lib/queries";
-import { dateTime12, shortDate, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
+import { useIntramural, type Intramural, type TeamUpdate } from "../lib/queries";
+import { dateTime12, formatAuthor, shortDate, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
 import { Crest, Empty, ErrorNote, Modal, NameInput, Notice, PageTitle, PendingBadge, SectionTitle, Spinner, Tabs } from "../components/ui";
 import { SessionsTab } from "./Staff";
 import { PaymentsTab, PeopleTab, SetupTab } from "./Admin";
@@ -17,7 +18,7 @@ import { StatusChip } from "./Parent";
 import { CoachPlayersTab, ReportsTab } from "./CoachPlayers";
 import { ageGroupFor } from "../lib/format";
 
-type Tab = "sessions" | "players" | "reports" | "mentorship" | "tally" | "payments" | "people" | "setup";
+type Tab = "sessions" | "players" | "updates" | "reports" | "mentorship" | "tally" | "payments" | "people" | "setup";
 
 export function IntramuralHub() {
   const { id, tab } = useParams();
@@ -28,11 +29,14 @@ export function IntramuralHub() {
   const i = q.data!;
   const p = i.myPermissions;
   const tabs: { id: Tab; label: string }[] = [
-    { id: "sessions", label: "Sessions" },
+    { id: "sessions", label: i.programMode === "club" ? "Sessions & Camps" : "Sessions" },
     { id: "players", label: "Players" },
+    { id: "updates", label: "Updates" },
     { id: "reports", label: "Reports" },
     { id: "mentorship", label: "Mentorship" },
-    { id: "tally", label: i.programMode === "school" ? "Virtue Teams & awards" : "Scores & awards" },
+    ...(i.programMode === "school"
+      ? [{ id: "tally" as Tab, label: "4 Virtue Teams" }]
+      : [{ id: "tally" as Tab, label: "Scores & awards" }]),
     ...(p.includes("payments.manage") ? [{ id: "payments" as Tab, label: "Payments" }] : []),
     ...(p.includes("roles.assign") || p.includes("parents.approve") || p.includes("privileges.grant") ? [{ id: "people" as Tab, label: "People" }] : []),
     ...(p.includes("schedules.edit") || p.includes("airtable.manage") ? [{ id: "setup" as Tab, label: "Setup" }] : []),
@@ -52,17 +56,22 @@ function HubBody({ i, tabs, current, onTab }: { i: Intramural; tabs: { id: Tab; 
   const canEdit = i.myPermissions.includes("schedules.edit");
   return (
     <>
-      <div className="photo-navy mb-5 flex items-center gap-3 rounded-[26px] px-4 pb-4 pt-8 text-white" style={{ "--photo": photo } as CSSProperties}>
+      <div className="photo-navy relative mb-5 flex flex-wrap items-center gap-3 overflow-hidden rounded-[26px] px-4 pb-4 pt-8 text-white" style={{ "--photo": photo } as CSSProperties}>
+        <svg className="pointer-events-none absolute -right-12 -top-8 h-44 w-44 opacity-[0.09]" viewBox="0 0 200 200" aria-hidden>
+          <circle cx="100" cy="100" r="68" fill="none" stroke="white" strokeWidth="3" />
+          <line x1="100" y1="0" x2="100" y2="200" stroke="white" strokeWidth="3" />
+        </svg>
         <Crest i={i} size={52} />
-        <div className="min-w-0">
-          <h1 className="display truncate text-[2rem]">{i.name}</h1>
+        <div className="relative min-w-0 flex-1">
+          <h1 className="display truncate text-[1.9rem] sm:text-[2.1rem]">{i.name}</h1>
           <p className="text-sm text-white/80">
             {i.programMode === "school" ? "School · 4 Virtue Teams" : "Club · events & camps"} · {WEEKDAYS[i.sessionWeekday]}s · {i.countryName}
-            {i.myAgeGroups && i.myAgeGroups.length > 0 ? ` · You coach ${i.myAgeGroups.join(", ")}` : ""}
+            {i.myIntramuralRole ? ` · ${i.myIntramuralRole === "coordinator" ? "Coordinator" : "Coach"}` : ""}
+            {i.myAgeGroups && i.myAgeGroups.length > 0 ? ` · ${i.myAgeGroups.join(", ")}` : ""}
           </p>
         </div>
         {canEdit && (
-          <button onClick={() => setEditing(true)} className="ml-auto shrink-0 self-start rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
+          <button onClick={() => setEditing(true)} className="relative min-h-10 shrink-0 rounded-full bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
             <Pencil className="mr-1 inline h-3.5 w-3.5" aria-hidden />Edit
           </button>
         )}
@@ -71,12 +80,116 @@ function HubBody({ i, tabs, current, onTab }: { i: Intramural; tabs: { id: Tab; 
       <Tabs tabs={tabs} value={current} onChange={onTab} />
       {current === "sessions" && <SessionsTab i={i} />}
       {current === "players" && <PlayersTab i={i} />}
+      {current === "updates" && <UpdatesTab i={i} />}
       {current === "reports" && <ReportsTab i={i} />}
       {current === "mentorship" && <MentorshipTab i={i} />}
       {current === "tally" && <TallyTab i={i} />}
       {current === "payments" && <PaymentsTab i={i} />}
       {current === "people" && <PeopleTab i={i} />}
       {current === "setup" && <SetupTab i={i} />}
+    </>
+  );
+}
+
+/** Team updates & parent alerts with automatic Full Name · Position Title attribution. */
+function UpdatesTab({ i }: { i: Intramural }) {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["updates", i.id], queryFn: () => cached<TeamUpdate[]>(`/intramurals/${i.id}/updates`) });
+  const canPost = i.myPermissions.includes("can_post_updates");
+  const [f, setF] = useState({ title: "", body: "", audience: "all" as "all" | "staff" | "parents", urgent: false });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+
+  const post = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api(`/intramurals/${i.id}/updates`, { method: "POST", body: f });
+      setF({ title: "", body: "", audience: "all", urgent: false });
+      setMsg({ tone: "good", text: "Update posted and alerts sent." });
+      void qc.invalidateQueries({ queryKey: ["updates", i.id] });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: number) => {
+    if (!confirm("Delete this update?")) return;
+    await api(`/updates/${id}`, { method: "DELETE" });
+    void qc.invalidateQueries({ queryKey: ["updates", i.id] });
+  };
+
+  const AUDIENCE_LABEL: Record<string, string> = { all: "Everyone (Coaches & Parents)", staff: "Coaches & Staff", parents: "Parents" };
+
+  return (
+    <>
+      {canPost && (
+        <form onSubmit={post} className="sheet mb-4 grid gap-3">
+          <div className="flex items-center gap-2">
+            <Megaphone className="h-5 w-5 text-brand" aria-hidden />
+            <h2 className="condensed text-lg text-navy">Post team update or parent alert</h2>
+          </div>
+          <p className="text-xs text-slate">
+            Will show as sent by <strong className="text-navy">{formatAuthor(me?.name, me?.positionTitle || (me?.role === "super_admin" ? "Super Admin" : me?.role === "admin" ? "Admin" : i.myIntramuralRole === "coordinator" ? "Intramural Coordinator" : "Coach"))}</strong>
+          </p>
+          <div>
+            <label className="label" htmlFor="up-title">Headline</label>
+            <input id="up-title" className="field" required placeholder="e.g. Saturday kit & arrival reminder" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          </div>
+          <div>
+            <label className="label" htmlFor="up-body">Message</label>
+            <textarea id="up-body" className="field" rows={3} required placeholder="Write the announcement for coaches or parents…" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="up-aud">Send to</label>
+              <select id="up-aud" className="field" value={f.audience} onChange={(e) => setF({ ...f, audience: e.target.value as "all" | "staff" | "parents" })}>
+                <option value="all">Everyone (Coaches & Parents)</option>
+                <option value="parents">Parents only</option>
+                <option value="staff">Coaches & Staff only</option>
+              </select>
+            </div>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 self-end rounded-xl bg-page px-3 text-sm font-semibold text-navy">
+              <input type="checkbox" className="h-4 w-4" checked={f.urgent} onChange={(e) => setF({ ...f, urgent: e.target.checked })} />
+              Mark as urgent alert
+            </label>
+          </div>
+          {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+          <button className="btn-primary justify-self-start" disabled={busy}><Send className="h-4 w-4" /> Post update</button>
+        </form>
+      )}
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorNote error={q.error} /> : (q.data ?? []).length === 0 ? (
+        <Empty>No team updates or parent alerts posted yet.</Empty>
+      ) : (
+        <ul className="grid gap-3">
+          {q.data!.map((u) => (
+            <li key={u.id} className={`sheet ${u.urgent ? "ring-2 ring-bad/50" : ""}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {u.urgent && <span className="chip bg-bad text-white">Urgent</span>}
+                    <span className="chip bg-page text-slate">{AUDIENCE_LABEL[u.audience] ?? u.audience}</span>
+                  </div>
+                  <p className="mt-1.5 text-[16px] font-bold text-navy">{u.title}</p>
+                </div>
+                {(me?.isSuperAdmin || u.authorId === me?.id) && (
+                  <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-slate hover:bg-page hover:text-bad" aria-label="Delete update" onClick={() => remove(u.id)}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 whitespace-pre-line text-[15px] text-ink">{u.body}</p>
+              <p className="mt-2.5 text-xs font-semibold text-slate">
+                <span className="text-navy">{formatAuthor(u.authorName, u.authorTitle) || "Ambassadors Team"}</span> · {dateTime12(u.createdAt)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }
@@ -93,13 +206,33 @@ function PlayersTab({ i }: { i: Intramural }) {
 }
 
 function AddPlayer({ i, onClose, onSaved }: { i: Intramural; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ firstName: "", lastName: "", dateOfBirth: "", birthYear: "", category: "", team: "", guardianName: "", guardianEmail: "", guardianPhone: "", medicalNotes: "" });
+  const { me } = useAuth();
+  const parents = useQuery({ queryKey: ["creator-parents"], queryFn: () => api<any[]>("/creator/parents"), enabled: !!me?.isSuperAdmin });
+  const [f, setF] = useState({ firstName: "", lastName: "", dateOfBirth: "", birthYear: "", category: "", team: "", parentId: "", guardianName: "", guardianEmail: "", guardianPhone: "", medicalNotes: "" });
   const thisYear = new Date().getFullYear();
   const [error, setError] = useState("");
+  const pickParent = (pid: string) => {
+    const found = (parents.data ?? []).find((p) => String(p.id) === pid);
+    setF((prev) => ({
+      ...prev,
+      parentId: pid,
+      guardianName: found ? found.name : prev.guardianName,
+      guardianEmail: found ? found.email : prev.guardianEmail,
+      guardianPhone: found ? (found.phone ?? "") : prev.guardianPhone,
+    }));
+  };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api(`/intramurals/${i.id}/players`, { method: "POST", body: { ...f, dateOfBirth: f.dateOfBirth || null, birthYear: f.birthYear ? Number(f.birthYear) : null } });
+      await api(`/intramurals/${i.id}/players`, {
+        method: "POST",
+        body: {
+          ...f,
+          dateOfBirth: f.dateOfBirth || null,
+          birthYear: f.birthYear ? Number(f.birthYear) : null,
+          parentId: f.parentId ? Number(f.parentId) : null,
+        },
+      });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -108,11 +241,11 @@ function AddPlayer({ i, onClose, onSaved }: { i: Intramural; onClose: () => void
   return (
     <Modal open onClose={onClose} title="Register a player">
       <form onSubmit={save} className="grid gap-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="pf">First name</label><NameInput id="pf" value={f.firstName} onChange={(v) => setF({ ...f, firstName: v })} required autoComplete="off" /></div>
           <div><label className="label" htmlFor="pl">Last name</label><NameInput id="pl" value={f.lastName} onChange={(v) => setF({ ...f, lastName: v })} autoComplete="off" /></div>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="py">Birth year</label>
             <select id="py" className="field" value={f.birthYear} onChange={(e) => setF({ ...f, birthYear: e.target.value, category: e.target.value ? ageGroupFor(Number(e.target.value)) : f.category })}>
               <option value="">Choose</option>
@@ -122,8 +255,19 @@ function AddPlayer({ i, onClose, onSaved }: { i: Intramural; onClose: () => void
           <div><label className="label" htmlFor="pc">Age group</label><select id="pc" className="field" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}><option value="">From birth year</option>{i.categories.map((c) => <option key={c}>{c}</option>)}</select></div>
         </div>
         {i.teams.length > 0 && <div><label className="label" htmlFor="pt">Virtue team</label><select id="pt" className="field" value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}><option value="">None</option>{i.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
+        {me?.isSuperAdmin && (parents.data ?? []).length > 0 && (
+          <div>
+            <label className="label" htmlFor="pparent">Link registered parent account (optional)</label>
+            <select id="pparent" className="field" value={f.parentId} onChange={(e) => pickParent(e.target.value)}>
+              <option value="">None / enter guardian details below</option>
+              {(parents.data ?? []).map((p) => (
+                <option key={p.id} value={p.id}>{p.name} ({p.phone || p.email})</option>
+              ))}
+            </select>
+          </div>
+        )}
         <div><label className="label" htmlFor="pg">Parent or guardian</label><NameInput id="pg" value={f.guardianName} onChange={(v) => setF({ ...f, guardianName: v })} autoComplete="off" /></div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="pp">Parent phone</label><input id="pp" className="field" type="tel" value={f.guardianPhone} onChange={(e) => setF({ ...f, guardianPhone: e.target.value })} /></div>
           <div><label className="label" htmlFor="pe">Parent email</label><input id="pe" className="field" type="email" value={f.guardianEmail} onChange={(e) => setF({ ...f, guardianEmail: e.target.value })} /></div>
         </div>

@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, audit, can, me, requirePermission, requireSee, requireStaff, visibleIntramuralIds, intramuralRef } from "../auth.js";
+import { HttpError, INTRAMURAL_PRIVILEGES, audit, can, me, requirePermission, requireSee, requireStaff, visibleIntramuralIds, intramuralRef } from "../auth.js";
 import { one, query } from "../db.js";
+import { paymentConfig } from "../lib/termfees.js";
 import { sessionDayLabel, today, addDays, nextWeekday, hhmm, isDate } from "../util.js";
 
 export const intramuralRoutes = Router();
@@ -9,7 +10,7 @@ export const intramuralRoutes = Router();
 const INTRAMURAL_FIELDS = `
   i.id, i.slug, i.name, i.short_code AS "shortCode", i.kind, i.color, i.logo, i.coordinator_name AS "coordinatorName",
   i.session_weekday AS "sessionWeekday", to_char(i.session_start, 'HH24:MI') AS "sessionStart",
-  to_char(i.session_end, 'HH24:MI') AS "sessionEnd", i.location, i.dress_code AS "dressCode",
+  to_char(i.session_end, 'HH24:MI') AS "sessionEnd", i.location, i.dress_code AS "dressCode", i.requirements,
   i.availability_options AS "availabilityOptions", i.default_roles AS "defaultRoles",
   i.default_schedule AS "defaultSchedule", i.teams, i.categories, i.archived, i.program_mode AS "programMode",
   to_char(i.term_start, 'YYYY-MM-DD') AS "termStart", to_char(i.term_end, 'YYYY-MM-DD') AS "termEnd",
@@ -75,9 +76,12 @@ intramuralRoutes.get("/intramurals", async (req, res) => {
 });
 
 function permissionsHere(user: ReturnType<typeof me>, ref: { id: number; countryId: number }) {
-  const all = ["schedules.edit", "players.register", "roles.assign", "airtable.manage", "parents.approve", "attendance.take",
+  const all = [
+    "schedules.edit", "players.register", "roles.assign", "airtable.manage", "parents.approve", "attendance.take",
     "equipment.check", "payments.manage", "reports.generate", "privileges.grant", "roster.view", "mentorship.write", "tally.write",
-    "virtues.score", "feedback.write", "injuries.report", "availability.answer"] as const;
+    "virtues.score", "feedback.write", "injuries.report", "availability.answer",
+    ...INTRAMURAL_PRIVILEGES,
+  ] as const;
   return all.filter((p) => can(user, p, ref));
 }
 
@@ -92,7 +96,11 @@ intramuralRoutes.get("/intramurals/:id", async (req, res) => {
        FROM airtable_configs WHERE intramural_id = $1`,
     [id],
   );
-  const mine = await one<{ ageGroups: string[] }>(`SELECT age_groups AS "ageGroups" FROM user_intramurals WHERE user_id = $1 AND intramural_id = $2`, [user.id, id]);
+  const mine = await one<{ ageGroups: string[]; intramuralRole: "coach" | "coordinator" }>(
+    `SELECT age_groups AS "ageGroups", intramural_role AS "intramuralRole" FROM user_intramurals WHERE user_id = $1 AND intramural_id = $2`,
+    [user.id, id],
+  );
+  const payCfg = await paymentConfig(id);
   const result: Record<string, unknown> = {
     ...row,
     // Clubs don't use the 4 Virtue Teams.
@@ -101,7 +109,9 @@ intramuralRoutes.get("/intramurals/:id", async (req, res) => {
     myPermissions: permissionsHere(user, ref),
     // The age groups this coach works with here (empty = all).
     myAgeGroups: mine?.ageGroups ?? [],
+    myIntramuralRole: mine?.intramuralRole ?? null,
     assigned: !!mine,
+    paymentConfig: payCfg,
   };
   // Parents get only the registration form link; staff see whether search is set up; Airtable managers see it all.
   result.airtable = can(user, "airtable.manage", ref)
@@ -115,6 +125,14 @@ intramuralRoutes.get("/intramurals/:id", async (req, res) => {
 
 const timeString = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 15:15");
 
+const requirementsInput = z.object({
+  kit: z.string().max(500).default(""),
+  gearRules: z.string().max(500).default(""),
+  arrivalTime: z.string().max(300).default(""),
+  fieldRules: z.string().max(800).default(""),
+  notes: z.string().max(1000).default(""),
+}).partial();
+
 const setupInput = z.object({
   name: z.string().trim().min(2).max(80),
   shortCode: z.string().trim().min(1).max(6),
@@ -125,6 +143,7 @@ const setupInput = z.object({
   sessionEnd: timeString,
   location: z.string().max(200),
   dressCode: z.string().max(300),
+  requirements: requirementsInput,
   defaultSchedule: z.array(z.object({ time: timeString, activity: z.string().trim().min(1).max(200) })).max(40),
   defaultRoles: z.array(z.string().trim().min(1).max(60)).max(20),
   categories: z.array(z.string().trim().min(1).max(40)).max(20),
@@ -149,7 +168,7 @@ intramuralRoutes.patch("/intramurals/:id", async (req, res) => {
   const cols: Record<string, unknown> = {
     name: s.name, short_code: s.shortCode?.toUpperCase(), color: s.color, coordinator_name: s.coordinatorName,
     session_weekday: s.sessionWeekday, session_start: s.sessionStart, session_end: s.sessionEnd, location: s.location,
-    dress_code: s.dressCode,
+    dress_code: s.dressCode, requirements: s.requirements && JSON.stringify(s.requirements),
     default_schedule: s.defaultSchedule && JSON.stringify([...s.defaultSchedule].sort((a, b) => a.time.localeCompare(b.time))),
     default_roles: s.defaultRoles && JSON.stringify(s.defaultRoles), categories: s.categories && JSON.stringify(s.categories),
     teams: s.teams && JSON.stringify(s.teams), availability_options: s.availabilityOptions && JSON.stringify(s.availabilityOptions),

@@ -6,7 +6,7 @@ import { openPreview, PORTAL_URL } from "../lib/portal";
 import { PaymentConfiguration, PrivilegeControl } from "./Control";
 import { api } from "../lib/api";
 import { allowed, useAuth } from "../lib/auth";
-import { AGE_GROUPS, dateTime12, money, WEEKDAYS } from "../lib/format";
+import { AGE_GROUPS, INTRAMURAL_PRIVILEGE_META, dateTime12, formatAuthor, money, WEEKDAYS } from "../lib/format";
 import { Empty, ErrorNote, Modal, NameInput, Notice, PageTitle, Spinner, Tabs } from "../components/ui";
 import { ChildDashboard, type Child } from "./Parent";
 
@@ -27,7 +27,7 @@ export function CreatorControl() {
     allowed(me, "coaches.manage") && { id: "staff", label: "Staff & Coaches" },
     (allowed(me, "parents.manage") || allowed(me, "parents.preview")) && { id: "parents", label: "Parents" },
     { id: "payments", label: "Payments & registration" },
-    me.isRealSuperAdmin && { id: "privileges", label: "Privilege Control" },
+    me.isSuperAdmin && { id: "privileges", label: "Privilege Control" },
     allowed(me, "intramurals.edit") && { id: "places", label: "Countries & schools" },
     { id: "impact", label: "Impact" },
     { id: "audit", label: "Activity log" },
@@ -67,31 +67,34 @@ function Staff() {
   const [creating, setCreating] = useState(false);
   const names = new Map((intramurals.data ?? []).map((i) => [i.id, i.shortCode ?? i.name]));
   const list = useMemo(() => (users.data ?? []).filter((u) =>
-    (!role || u.role === role) && `${u.name} ${u.email} ${u.phone ?? ""}`.toLowerCase().includes(q.toLowerCase())), [users.data, q, role]);
+    (!role || u.role === role) && `${u.name} ${u.positionTitle ?? ""} ${u.email} ${u.phone ?? ""}`.toLowerCase().includes(q.toLowerCase())), [users.data, q, role]);
   if (users.isLoading) return <Spinner />;
   if (users.error) return <ErrorNote error={users.error} />;
   return (
     <>
-      <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line"><ShieldCheck className="mr-1 inline h-4 w-4" /> Admins and Super Admins have exactly the same powers in every school and club.</p>
+      <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line"><ShieldCheck className="mr-1 inline h-4 w-4" /> Admins and Super Admins share identical, full-system control across every school, club, user and payment setting.</p>
       <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
-        <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate" aria-hidden /><input className="field pl-10" placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search staff" /></div>
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate" aria-hidden /><input className="field pl-10" placeholder="Search name, title, email or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search staff" /></div>
         <select className="field" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role"><option value="">All roles</option><option value="super_admin">Super Admin</option><option value="admin">Admin</option><option value="coach">Coach</option></select>
         <button className="btn-primary" onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" /> Add a person</button>
       </div>
       <ul className="sheet divide-y divide-line py-1">
         {list.map((u) => (
           <li key={u.id}>
-            <button className="flex w-full items-center gap-3 py-2.5 text-left" onClick={() => setOpen(u)}>
+            <button className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left" onClick={() => setOpen(u)}>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-bold text-navy">{u.name}</p>
+                <p className="truncate font-bold text-navy">
+                  {u.name}
+                  {u.positionTitle && <span className="ml-1.5 text-sm font-normal text-slate">· {u.positionTitle}</span>}
+                </p>
                 <p className="truncate text-sm text-slate">
                   {u.email}
-                  {u.role === "coach" && u.assignments.length > 0 && ` · ${u.assignments.map((a: any) => `${names.get(a.intramuralId) ?? "?"}${a.ageGroups.length ? ` ${a.ageGroups.join("/")}` : ""}`).join(", ")}`}
+                  {u.role === "coach" && u.assignments.length > 0 && ` · ${u.assignments.map((a: any) => `${names.get(a.intramuralId) ?? "?"} (${a.intramuralRole === "coordinator" ? "Coord" : "Coach"}${a.ageGroups.length ? `, ${a.ageGroups.join("/")}` : ""})`).join(", ")}`}
                   {u.role === "coach" && u.assignments.length === 0 && " · not assigned yet"}
                 </p>
               </div>
               {u.status !== "active" && <span className={`chip ${u.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{u.status}</span>}
-              <span className={`chip ${u.role === "super_admin" ? "bg-navy text-white" : u.role === "admin" ? "bg-brand/10 text-brand" : "bg-page text-slate"}`}>{ROLE_LABEL[u.role]}</span>
+              <span className={`chip shrink-0 ${u.role === "super_admin" ? "bg-navy text-white" : u.role === "admin" ? "bg-brand/10 text-brand" : "bg-page text-slate"}`}>{ROLE_LABEL[u.role]}</span>
             </button>
           </li>
         ))}
@@ -103,35 +106,109 @@ function Staff() {
   );
 }
 
-/** Pick schools/clubs and, for each, the age groups (none ticked = all ages). */
+export interface StaffAssignment {
+  intramuralId: number;
+  intramuralRole: "coach" | "coordinator";
+  ageGroups: string[];
+  privileges: string[];
+}
+
+/** Intramural Access & Privileges panel: schools/clubs, per-intramural role, age groups, and 6 granular privileges. */
 export function AssignmentPicker({ value, onChange, intramurals }: {
-  value: { intramuralId: number; ageGroups: string[] }[];
-  onChange: (v: { intramuralId: number; ageGroups: string[] }[]) => void;
+  value: StaffAssignment[];
+  onChange: (v: StaffAssignment[]) => void;
   intramurals: any[];
 }) {
   const byId = new Map(value.map((a) => [a.intramuralId, a]));
+  const patch = (intramuralId: number, update: Partial<StaffAssignment>) =>
+    onChange(value.map((x) => (x.intramuralId === intramuralId ? { ...x, ...update } : x)));
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-2.5">
       {intramurals.map((i) => {
         const a = byId.get(i.id);
         return (
           <div key={i.id} className={`rounded-xl p-3 ring-1 ${a ? "bg-brand/5 ring-brand/40" : "ring-line"}`}>
-            <label className="flex items-center gap-2 text-[15px] font-semibold">
-              <input type="checkbox" className="h-4 w-4" checked={!!a}
-                onChange={(e) => onChange(e.target.checked ? [...value, { intramuralId: i.id, ageGroups: [] }] : value.filter((x) => x.intramuralId !== i.id))} />
-              {i.name} <span className="text-xs font-normal text-slate">{i.countryName} · {WEEKDAYS[i.sessionWeekday]}s</span>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-[15px] font-semibold">
+              <input
+                type="checkbox"
+                className="h-5 w-5 shrink-0"
+                checked={!!a}
+                onChange={(e) =>
+                  onChange(
+                    e.target.checked
+                      ? [...value, { intramuralId: i.id, intramuralRole: "coach", ageGroups: [], privileges: ["can_manage_players_attendance"] }]
+                      : value.filter((x) => x.intramuralId !== i.id),
+                  )
+                }
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-navy">{i.name}</span>
+                <span className="block text-xs font-normal text-slate">{i.countryName} · {WEEKDAYS[i.sessionWeekday]}s</span>
+              </span>
             </label>
             {a && (
-              <div className="mt-2 flex flex-wrap gap-1 pl-6" role="group" aria-label={`Age groups at ${i.name}`}>
-                {AGE_GROUPS.map((g) => {
-                  const on = a.ageGroups.includes(g);
-                  return (
-                    <button type="button" key={g} aria-pressed={on}
-                      onClick={() => onChange(value.map((x) => x.intramuralId === i.id ? { ...x, ageGroups: on ? x.ageGroups.filter((y) => y !== g) : [...x.ageGroups, g] } : x))}
-                      className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "text-slate ring-line"}`}>{g}</button>
-                  );
-                })}
-                <span className="self-center pl-1 text-xs text-slate">{a.ageGroups.length ? "" : "All ages"}</span>
+              <div className="mt-2.5 grid gap-3 border-t border-line/70 pt-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate">Role here:</span>
+                  {(["coach", "coordinator"] as const).map((r) => (
+                    <button
+                      type="button"
+                      key={r}
+                      aria-pressed={a.intramuralRole === r}
+                      onClick={() => patch(i.id, { intramuralRole: r })}
+                      className={`min-h-9 rounded-full px-3 py-1 text-xs font-bold ring-1 ${a.intramuralRole === r ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
+                    >
+                      {r === "coordinator" ? "Coordinator" : "Coach"}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-slate">Age groups ({a.ageGroups.length ? a.ageGroups.join(", ") : "All ages"}):</p>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Age groups at ${i.name}`}>
+                    {AGE_GROUPS.map((g) => {
+                      const on = a.ageGroups.includes(g);
+                      return (
+                        <button
+                          type="button"
+                          key={g}
+                          aria-pressed={on}
+                          onClick={() => patch(i.id, { ageGroups: on ? a.ageGroups.filter((y) => y !== g) : [...a.ageGroups, g] })}
+                          className={`min-h-9 rounded-full px-3 py-1 text-xs font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-slate">Granular privileges in {i.shortCode || i.name}:</p>
+                  <div className="grid gap-1.5">
+                    {INTRAMURAL_PRIVILEGE_META.map((perm) => {
+                      const on = (a.privileges ?? []).includes(perm.key);
+                      return (
+                        <label key={perm.key} className="flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg bg-white/80 px-2.5 py-2 text-sm ring-1 ring-line/60">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 h-4 w-4 shrink-0"
+                            checked={on}
+                            onChange={(e) =>
+                              patch(i.id, {
+                                privileges: e.target.checked
+                                  ? [...new Set([...(a.privileges ?? []), perm.key])]
+                                  : (a.privileges ?? []).filter((p) => p !== perm.key),
+                              })
+                            }
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-navy">{perm.label}</span>
+                            <span className="block text-xs text-slate">{perm.desc}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -145,10 +222,19 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
   const { me } = useAuth();
   const countries = useCountries();
   const intramurals = useAllIntramurals();
+  const [name, setName] = useState(user.name ?? "");
+  const [positionTitle, setPositionTitle] = useState(user.positionTitle ?? "");
   const [role, setRole] = useState(user.role);
   const [status, setStatus] = useState(user.status);
   const [countryId, setCountryId] = useState(user.countryId ?? 0);
-  const [assignments, setAssignments] = useState<{ intramuralId: number; ageGroups: string[] }[]>(user.assignments ?? []);
+  const [assignments, setAssignments] = useState<StaffAssignment[]>(
+    (user.assignments ?? []).map((a: any) => ({
+      intramuralId: a.intramuralId,
+      intramuralRole: a.intramuralRole === "coordinator" ? "coordinator" : "coach",
+      ageGroups: a.ageGroups ?? [],
+      privileges: a.privileges ?? [],
+    })),
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const self = user.id === me!.id;
@@ -156,10 +242,18 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
     setBusy(true);
     setError("");
     try {
-      if (role !== user.role || status !== user.status || countryId !== user.countryId) {
-        await api(`/creator/users/${user.id}`, { method: "PATCH", body: { ...(role !== user.role ? { role } : {}), ...(status !== user.status ? { status } : {}), ...(countryId && countryId !== user.countryId ? { countryId } : {}) } });
+      const patchBody: Record<string, unknown> = {};
+      if (name.trim() && name.trim() !== user.name) patchBody.name = name.trim();
+      if (positionTitle.trim() !== (user.positionTitle ?? "")) patchBody.positionTitle = positionTitle.trim();
+      if (role !== user.role) patchBody.role = role;
+      if (status !== user.status) patchBody.status = status;
+      if (countryId && countryId !== user.countryId) patchBody.countryId = countryId;
+      if (Object.keys(patchBody).length > 0) {
+        await api(`/creator/users/${user.id}`, { method: "PATCH", body: patchBody });
       }
-      await api(`/creator/users/${user.id}/assignments`, { method: "PUT", body: { assignments } });
+      if (role === "coach") {
+        await api(`/creator/users/${user.id}/assignments`, { method: "PUT", body: { assignments } });
+      }
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -172,11 +266,20 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
     try { await api(`/creator/users/${user.id}`, { method: "DELETE" }); onSaved(); } catch (err) { setError((err as Error).message); }
   };
   return (
-    <Modal open onClose={onClose} title={user.name}>
+    <Modal open onClose={onClose} title={formatAuthor(user.name, user.positionTitle) || user.name}>
       <p className="-mt-2 mb-4 text-sm text-slate">{user.email}{user.phone ? ` · ${user.phone}` : ""}</p>
       {user.isCreator && <p className="mb-3 rounded-xl bg-page p-3 text-sm text-slate"><ShieldCheck className="mr-1 inline h-4 w-4" />The founder's account. Its role can't be changed.</p>}
       <div className="grid gap-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label" htmlFor="unm">Full name</label>
+          <NameInput id="unm" value={name} onChange={setName} />
+        </div>
+        <div>
+          <label className="label" htmlFor="utitle">Position / team title</label>
+          <input id="utitle" className="field" placeholder="e.g. Human Resource, Assistant, Head Coach, Intramural Coordinator" value={positionTitle} onChange={(e) => setPositionTitle(e.target.value)} />
+          <p className="mt-1 text-xs text-slate">Shown alongside their name whenever they post team updates or parent alerts.</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="ur">Role</label>
             <select id="ur" className="field" value={role} disabled={user.isCreator || self} onChange={(e) => setRole(e.target.value)}>
               <option value="super_admin">Super Admin</option><option value="admin">Admin</option><option value="coach">Coach</option>
@@ -195,11 +298,12 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
         </div>
         {role === "coach" ? (
           <fieldset>
-            <legend className="label">Coaches at</legend>
+            <legend className="label">Intramural Access & Privileges</legend>
+            <p className="mb-2 text-xs text-slate">Unassigned intramurals are strictly hidden from this user's Home, Schedule, Field, and Players views.</p>
             <AssignmentPicker value={assignments} onChange={setAssignments} intramurals={intramurals.data ?? []} />
           </fieldset>
         ) : (
-          <p className="rounded-xl bg-page p-3 text-sm text-slate">{ROLE_LABEL[role]}s work across every school and club.</p>
+          <p className="rounded-xl bg-page p-3 text-sm text-slate">{ROLE_LABEL[role]}s share equal, full-system access across all schools and clubs.</p>
         )}
         {error && <Notice tone="bad">{error}</Notice>}
         <button className="btn-primary" disabled={busy} onClick={save}>Save changes</button>
@@ -249,8 +353,9 @@ function TempPassword({ userId, name }: { userId: number; name: string }) {
 function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; onClose: () => void; onSaved: () => void }) {
   const countries = useCountries();
   const intramurals = useAllIntramurals();
-  const [f, setF] = useState({ name: "", email: "", phone: "", role: "coach", countryId: 0, password: "" });
-  const [assignments, setAssignments] = useState<{ intramuralId: number; ageGroups: string[] }[]>([]);
+  const [f, setF] = useState({ name: "", positionTitle: "", email: "", phone: "", role: "coach", countryId: 0, password: "" });
+  const [assignments, setAssignments] = useState<StaffAssignment[]>([]);
+  const [parentIntramurals, setParentIntramurals] = useState<number[]>([]);
   const [children, setChildren] = useState<number[]>([]);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -260,11 +365,25 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
     try {
       const countryId = f.countryId || countries.data?.[0]?.id;
       if (kind === "parent") {
-        const r = await api<{ temporaryPassword: string }>("/creator/parents", { method: "POST", body: { name: f.name, email: f.email, phone: f.phone, countryId, password: f.password || undefined, playerIds: children } });
+        const r = await api<{ temporaryPassword: string }>("/creator/parents", {
+          method: "POST",
+          body: { name: f.name, email: f.email, phone: f.phone, countryId, password: f.password || undefined, intramuralIds: parentIntramurals, playerIds: children },
+        });
         setResult(r.temporaryPassword);
       } else {
-        const r = await api<{ id: number; temporaryPassword: string }>("/creator/users", { method: "POST", body: { name: f.name, email: f.email, phone: f.phone, role: f.role, countryId, password: f.password || undefined } });
-        if (f.role === "coach" && assignments.length) await api(`/creator/users/${r.id}/assignments`, { method: "PUT", body: { assignments } });
+        const r = await api<{ id: number; temporaryPassword: string }>("/creator/users", {
+          method: "POST",
+          body: {
+            name: f.name,
+            positionTitle: f.positionTitle.trim(),
+            email: f.email,
+            phone: f.phone,
+            role: f.role,
+            countryId,
+            password: f.password || undefined,
+            assignments: f.role === "coach" ? assignments : undefined,
+          },
+        });
         setResult(r.temporaryPassword);
       }
       onSaved();
@@ -273,7 +392,7 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
     }
   };
   return (
-    <Modal open onClose={onClose} title={kind === "parent" ? "Add a parent" : "Add a person"}>
+    <Modal open onClose={onClose} title={kind === "parent" ? "Add a parent" : "Add a staff member"}>
       {result ? (
         <div className="grid gap-3">
           <p className="text-[15px]">Account created. Share this temporary password with {f.name.split(" ")[0]} privately. They'll choose their own when they first sign in.</p>
@@ -284,12 +403,18 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
       ) : (
         <form onSubmit={save} className="grid gap-3">
           <div><label className="label" htmlFor="cn">Full name</label><NameInput id="cn" value={f.name} onChange={(v) => setF({ ...f, name: v })} required /></div>
-          <div><label className="label" htmlFor="cp">Phone</label><input id="cp" type="tel" className="field" placeholder="0712 345 678" required={kind === "parent"} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+          {kind === "staff" && (
+            <div>
+              <label className="label" htmlFor="ctitle">Position / team title</label>
+              <input id="ctitle" className="field" placeholder="e.g. Human Resource, Head Coach, Intramural Coordinator" value={f.positionTitle} onChange={(e) => setF({ ...f, positionTitle: e.target.value })} />
+            </div>
+          )}
+          <div><label className="label" htmlFor="cp">Phone</label><input id="cp" type="tel" className="field" placeholder="+254 712 345 678" required={kind === "parent"} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
           <div><label className="label" htmlFor="ce">Email</label><input id="ce" type="email" className="field" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {kind === "staff" && (
               <div><label className="label" htmlFor="crole">Role</label>
-                <select id="crole" className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="coach">Coach</option><option value="admin">Admin</option><option value="super_admin">Super Admin</option></select>
+                <select id="crole" className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="coach">Coach / Coordinator</option><option value="admin">Admin</option><option value="super_admin">Super Admin</option></select>
               </div>
             )}
             <div><label className="label" htmlFor="ccountry">Country</label>
@@ -297,15 +422,47 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
             </div>
           </div>
           {kind === "staff" && f.role === "coach" && (
-            <fieldset><legend className="label">Coaches at</legend><AssignmentPicker value={assignments} onChange={setAssignments} intramurals={intramurals.data ?? []} /></fieldset>
+            <fieldset>
+              <legend className="label">Intramural Access & Privileges</legend>
+              <AssignmentPicker value={assignments} onChange={setAssignments} intramurals={intramurals.data ?? []} />
+            </fieldset>
           )}
-          {kind === "parent" && <ChildPicker value={children} onChange={setChildren} />}
+          {kind === "parent" && (
+            <>
+              <ParentIntramuralPicker value={parentIntramurals} onChange={setParentIntramurals} intramurals={intramurals.data ?? []} />
+              <ChildPicker value={children} onChange={setChildren} />
+            </>
+          )}
           <div><label className="label" htmlFor="cpw">Temporary password</label><input id="cpw" className="field" placeholder="Leave empty to generate one" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
           {error && <Notice tone="bad">{error}</Notice>}
           <button className="btn-primary">Create account</button>
         </form>
       )}
     </Modal>
+  );
+}
+
+function ParentIntramuralPicker({ value, onChange, intramurals }: { value: number[]; onChange: (v: number[]) => void; intramurals: any[] }) {
+  return (
+    <fieldset>
+      <legend className="label">Assigned intramural(s)</legend>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {intramurals.map((i) => {
+          const on = value.includes(i.id);
+          return (
+            <label key={i.id} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${on ? "bg-brand/5 text-navy ring-brand/40" : "bg-white text-slate ring-line"}`}>
+              <input
+                type="checkbox"
+                className="h-4 w-4 shrink-0"
+                checked={on}
+                onChange={(e) => onChange(e.target.checked ? [...value, i.id] : value.filter((x) => x !== i.id))}
+              />
+              <span className="truncate">{i.name}</span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
@@ -415,13 +572,15 @@ function ChildPicker({ value, onChange }: { value: number[]; onChange: (v: numbe
 }
 
 function ParentEditor({ parent, onClose, onSaved }: { parent: any; onClose: () => void; onSaved: () => void }) {
+  const intramurals = useAllIntramurals();
   const [f, setF] = useState({ name: parent.name, email: parent.email, phone: parent.phone ?? "", status: parent.status });
+  const [assignedIntramurals, setAssignedIntramurals] = useState<number[]>(parent.intramurals ?? []);
   const [children, setChildren] = useState<number[]>(parent.children.map((c: any) => c.playerId));
   const [error, setError] = useState("");
   const save = async () => {
     setError("");
     try {
-      await api(`/creator/parents/${parent.id}`, { method: "PATCH", body: f });
+      await api(`/creator/parents/${parent.id}`, { method: "PATCH", body: { ...f, intramuralIds: assignedIntramurals } });
       await api(`/creator/parents/${parent.id}/children`, { method: "PUT", body: { playerIds: children } });
       onSaved();
     } catch (err) {
@@ -436,13 +595,14 @@ function ParentEditor({ parent, onClose, onSaved }: { parent: any; onClose: () =
     <Modal open onClose={onClose} title={parent.name}>
       <div className="grid gap-3">
         <div><label className="label" htmlFor="pn">Name</label><NameInput id="pn" value={f.name} onChange={(v) => setF({ ...f, name: v })} /></div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="pph">Phone</label><input id="pph" type="tel" className="field" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
           <div><label className="label" htmlFor="pst">Status</label>
             <select id="pst" className="field" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option></select>
           </div>
         </div>
         <div><label className="label" htmlFor="pem">Email</label><input id="pem" type="email" className="field" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+        <ParentIntramuralPicker value={assignedIntramurals} onChange={setAssignedIntramurals} intramurals={intramurals.data ?? []} />
         <ChildPicker value={children} onChange={setChildren} />
         {error && <Notice tone="bad">{error}</Notice>}
         <button className="btn-primary" onClick={save}>Save parent</button>
@@ -493,9 +653,26 @@ function Impact() {
         ))}
       </div>
       <h2 className="condensed mb-2 mt-6 text-lg text-navy">By country</h2>
-      <div className="sheet overflow-x-auto p-0">
-        <table className="w-full min-w-[640px] text-left text-[14px]">
-          <thead className="text-slate"><tr className="border-b border-line">{["Country", "Schools", "Players", "Coaches", "Parents", "Sessions (30 days)", "Attendance (90 days)", "Virtue avg", "Collected"].map((h) => <th key={h} scope="col" className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
+      {/* Mobile stacked cards (zero horizontal scroll) */}
+      <ul className="grid gap-3 sm:hidden">
+        {q.data!.map((c) => (
+          <li key={c.id} className="sheet grid gap-2 text-sm">
+            <p className="font-bold text-navy"><Globe2 className="mr-1 inline h-4 w-4 text-slate" aria-hidden />{c.name}</p>
+            <dl className="grid grid-cols-2 gap-2">
+              <div><dt className="text-xs text-slate">Schools</dt><dd className="font-bold">{c.intramurals}</dd></div>
+              <div><dt className="text-xs text-slate">Players</dt><dd className="font-bold">{c.players}</dd></div>
+              <div><dt className="text-xs text-slate">Coaches</dt><dd className="font-bold">{c.coaches}</dd></div>
+              <div><dt className="text-xs text-slate">Parents</dt><dd className="font-bold">{c.parents}</dd></div>
+              <div><dt className="text-xs text-slate">Attendance (90d)</dt><dd className="font-bold">{c.attendanceRate90d == null ? "—" : `${c.attendanceRate90d}%`}</dd></div>
+              <div><dt className="text-xs text-slate">Collected</dt><dd className="font-bold">{money(c.collected, c.currency)}</dd></div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+      {/* Desktop table */}
+      <div className="sheet hidden overflow-x-auto p-0 sm:block">
+        <table className="w-full text-left text-[14px]">
+          <thead className="text-slate"><tr className="border-b border-line">{["Country", "Schools", "Players", "Coaches", "Parents", "Sessions (30d)", "Attendance (90d)", "Virtue avg", "Collected"].map((h) => <th key={h} scope="col" className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
           <tbody>
             {q.data!.map((c) => (
               <tr key={c.id} className="border-b border-line last:border-0">

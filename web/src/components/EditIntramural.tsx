@@ -101,7 +101,7 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
           </div>
         </fieldset>
       )}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="ei-day">Day</label>
           <select id="ei-day" className="field" value={f.sessionWeekday} onChange={(e) => set("sessionWeekday", Number(e.target.value))}>
@@ -117,7 +117,7 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
           <input id="ei-end" type="time" className="field" value={f.sessionEnd} onChange={(e) => set("sessionEnd", e.target.value)} />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="ei-ts">{f.programMode === "club" ? "Season or camp starts" : "Term starts"}</label>
           <input id="ei-ts" type="date" className="field" value={f.termStart} onChange={(e) => set("termStart", e.target.value)} />

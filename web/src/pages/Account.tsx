@@ -5,7 +5,7 @@ import { AlertTriangle, Award, Bell, CalendarDays, HeartPulse, ShieldCheck, Wall
 import { api, setToken } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useNotifications } from "../lib/queries";
-import { dateTime12, PERMISSION_LABELS } from "../lib/format";
+import { dateTime12, formatAuthor, PERMISSION_LABELS } from "../lib/format";
 import { Empty, Modal, NameInput, Notice, PageTitle, SectionTitle, Spinner } from "../components/ui";
 import { InstallApp } from "../components/InstallApp";
 
@@ -39,7 +39,12 @@ export function NotificationsPage() {
                   <div className="min-w-0 flex-1">
                     <p className={`text-[15px] ${n.readAt ? "" : "font-bold"} text-navy`}>{n.title}</p>
                     {n.body && <p className="mt-0.5 whitespace-pre-line text-sm text-ink">{n.body}</p>}
-                    <p className="mt-1 text-xs text-slate">{dateTime12(n.createdAt)}</p>
+                    <p className="mt-1 text-xs text-slate">
+                      {formatAuthor(n.authorName, n.authorTitle) && (
+                        <span className="font-semibold text-navy">{formatAuthor(n.authorName, n.authorTitle)} · </span>
+                      )}
+                      {dateTime12(n.createdAt)}
+                    </p>
                   </div>
                   {!n.readAt && <span className="mt-1.5 h-2.5 w-2.5 rounded-full bg-brand" aria-label="Unread" />}
                 </button>
@@ -56,6 +61,7 @@ export function AccountPage() {
   const { me, signOut, refresh } = useAuth();
   const [name, setName] = useState(me!.name);
   const [phone, setPhone] = useState(me!.phone ?? "");
+  const [positionTitle, setPositionTitle] = useState(me!.positionTitle ?? "");
   const [pw, setPw] = useState({ current: "", next: "" });
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string; where: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -65,8 +71,13 @@ export function AccountPage() {
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    try { await api("/me", { method: "PATCH", body: { name, phone } }); await refresh(); setMsg({ tone: "good", text: "Saved.", where: "profile" }); }
-    catch (err) { setMsg({ tone: "bad", text: (err as Error).message, where: "profile" }); }
+    try {
+      await api("/me", { method: "PATCH", body: { name, phone, ...(me!.role !== "parent" ? { positionTitle } : {}) } });
+      await refresh();
+      setMsg({ tone: "good", text: "Saved.", where: "profile" });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message, where: "profile" });
+    }
   };
   const changePw = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,11 +90,18 @@ export function AccountPage() {
     catch (err) { setDeleteError((err as Error).message); }
   };
   const grants = me!.grants.filter((g) => g.permission !== "country.override" || me!.role !== "parent");
+  const roleLabel = me!.role === "super_admin" ? "Super Admin" : me!.role === "admin" ? "Admin" : me!.role === "coach" ? "Coach" : "Parent";
   return (
     <>
-      <PageTitle banner title="Account" sub={`${me!.role === "super_admin" ? "Super Admin" : me!.role === "admin" ? "Admin" : me!.role === "coach" ? "Coach" : "Parent"} · ${me!.email}`} />
+      <PageTitle banner title="Account" sub={`${me!.positionTitle ? `${me!.positionTitle} (${roleLabel})` : roleLabel} · ${me!.email}`} />
       <form onSubmit={saveProfile} className="sheet grid gap-3">
         <div><label className="label" htmlFor="an">Name</label><NameInput id="an" value={name} onChange={setName} required /></div>
+        {me!.role !== "parent" && (
+          <div>
+            <label className="label" htmlFor="apt">Position / team title</label>
+            <input id="apt" className="field" placeholder="e.g. Human Resource, Head Coach, Intramural Coordinator" value={positionTitle} onChange={(e) => setPositionTitle(e.target.value)} />
+          </div>
+        )}
         <div><label className="label" htmlFor="ap">Phone</label><input id="ap" className="field" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
         {msg?.where === "profile" && <Notice tone={msg.tone}>{msg.text}</Notice>}
         <button className="btn-primary justify-self-start">Save</button>

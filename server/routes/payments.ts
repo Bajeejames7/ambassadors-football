@@ -2,7 +2,7 @@ import { Router } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.js";
-import { HttpError, audit, can, me, requirePermission, requirePlayer } from "../auth.js";
+import { HttpError, audit, authorOf, can, me, requirePermission, requirePlayer } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { isDate, mpesaPhone } from "../util.js";
 import { metadataValue, onMockCallback, stkPush, stkQuery, type StkCallback } from "../lib/mpesa.js";
@@ -415,6 +415,7 @@ paymentRoutes.post("/unpaid-alerts", async (req, res) => {
       title: `Unpaid: ${input.title} for ${p.firstName}${input.amount ? ` (${p.currency} ${input.amount.toLocaleString()})` : ""}`,
       body: [input.note, p.formUrl ? "Pay through the registration form in the app." : ""].filter(Boolean).join("\n"),
       link: `/child/${p.id}`,
+      ...authorOf(user, p.intramuralId),
     });
   }
   await audit(user.id, "unpaid_alerts", { playerIds: input.playerIds, title: input.title, amount: input.amount });
@@ -436,11 +437,11 @@ paymentRoutes.get("/players/:id/unpaid-alerts", async (req, res) => {
   );
 });
 
-/** Open unpaid alerts for a school (admin payments view). */
+/** Open unpaid alerts for a school (admin payments view, or coaches with can_view_payment_status). */
 paymentRoutes.get("/intramurals/:id/unpaid-alerts", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "payments.manage", id);
+  await requirePermission(user, "can_view_payment_status", id);
   res.json(
     await query(
       `SELECT a.id, a.player_id AS "playerId", p.first_name || ' ' || p.last_name AS "playerName", p.category,

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Award, CalendarCheck2, MessageSquareQuote, Shield, Sparkles, Smartphone, UserRound } from "lucide-react";
-import { money, shortDate, VIRTUE_LABELS } from "../lib/format";
+import { Award, CalendarCheck2, ClipboardList, ExternalLink, Megaphone, MessageSquareQuote, Shield, Sparkles, Smartphone, UserRound } from "lucide-react";
+import { dateTime12, formatAuthor, money, shortDate, time12, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
 import { MpesaModal } from "./MpesaModal";
+import { AirtableForm } from "./AirtableForm";
 
 /** Shape of GET /players/:id/overview. */
 export interface Overview {
@@ -10,25 +11,54 @@ export interface Overview {
     team: { id: string; name: string; color: string } | null; termStart: string | null; termEnd: string | null;
   };
   coaches: string[];
+  coachDetails?: { name: string; positionTitle: string }[];
   attendance: {
     attended: number; missed: number; excused: number; total: number;
     sessions: { sessionId: number; date: string; kind: string; title: string; status: string; injured: boolean }[];
   };
-  timeline: { type: "feedback" | "award" | "virtue"; at: string; sessionDate: string | null; title: string; body: string; rating: number | null; coach: string | null }[];
+  timeline: { type: "feedback" | "award" | "virtue"; at: string; sessionDate: string | null; title: string; body: string; rating: number | null; coach: string | null; coachTitle?: string | null }[];
   camps: { id: number; date: string; endDate: string | null; kind: string; title: string }[];
   payment: {
     currency: string; mpesaEnabled: boolean; termLabel: string; termFee: number | null; deadline: string | null;
     method: "paybill" | "till"; paybill: string; till: string; accountReference: string; instructions: string;
     charged: number; paid: number; balance: number; status: "none" | "paid" | "pending" | "partial" | "unpaid";
   };
+  airtableFormUrl?: string;
+  requirements?: {
+    kit?: string;
+    gearRules?: string;
+    arrivalTime?: string;
+    fieldRules?: string;
+    notes?: string;
+    location?: string;
+    dressCode?: string;
+    categories?: string[];
+    sessionWeekday?: number;
+    sessionStart?: string;
+    sessionEnd?: string;
+  };
+  updates?: {
+    id: number;
+    authorName: string;
+    authorTitle: string;
+    title: string;
+    body: string;
+    urgent: boolean;
+    createdAt: string;
+  }[];
 }
 
 /** Program, Virtue Team or camp, age group and coach. */
 export function Placement({ o }: { o: Overview }) {
   const school = o.player.programMode === "school";
   const nextCamp = o.camps[0];
+  const coachList = o.coachDetails?.length
+    ? o.coachDetails.slice(0, 3).map((c) => formatAuthor(c.name, c.positionTitle)).join(", ")
+    : o.coaches.length
+      ? o.coaches.slice(0, 3).join(", ")
+      : "Being assigned";
   return (
-    <section aria-label="Program and team" className="sheet grid grid-cols-2 gap-x-4 gap-y-3">
+    <section aria-label="Program and team" className="sheet grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
       <Fact icon={Shield} label="Program">
         {school ? `${o.player.intramuralName} · 4 Virtue Teams` : `${o.player.intramuralName} · Club, camps & events`}
       </Fact>
@@ -43,10 +73,66 @@ export function Placement({ o }: { o: Overview }) {
         ) : nextCamp ? `${nextCamp.title || nextCamp.kind}, ${shortDate(nextCamp.date)}` : "None booked yet"}
       </Fact>
       <Fact icon={CalendarCheck2} label="Age group">{o.player.ageGroup || "Not set"}</Fact>
-      <Fact icon={UserRound} label={o.coaches.length > 1 ? "Coaches" : "Coach"}>
-        {o.coaches.length ? o.coaches.slice(0, 3).join(", ") : "Being assigned"}
-      </Fact>
+      <Fact icon={UserRound} label={o.coaches.length > 1 ? "Coaches" : "Coach"}>{coachList}</Fact>
     </section>
+  );
+}
+
+/** Intramural-specific requirements set by Admins (kit, gear rules, arrival time, field rules). */
+export function RequirementsCard({ o }: { o: Overview }) {
+  const r = o.requirements;
+  if (!r) return null;
+  const rows = [
+    r.kit || r.dressCode ? ["Required kit & uniform", r.kit || r.dressCode] : null,
+    r.gearRules ? ["Shin guards & water bottle", r.gearRules] : null,
+    r.arrivalTime ? ["Arrival & dismissal", r.arrivalTime] : null,
+    r.fieldRules ? ["Field rules", r.fieldRules] : null,
+    r.sessionWeekday !== undefined && r.sessionStart && r.sessionEnd
+      ? ["Regular session", `${WEEKDAYS[r.sessionWeekday]}s, ${time12(r.sessionStart)} – ${time12(r.sessionEnd)}${r.location ? ` · ${r.location}` : ""}`]
+      : null,
+    r.categories?.length ? ["Age groups", r.categories.join(", ")] : null,
+  ].filter(Boolean) as [string, string][];
+  if (rows.length === 0 && !r.notes) return null;
+  return (
+    <section aria-label="Intramural requirements" className="sheet grid gap-2.5 text-[15px]">
+      <p className="flex items-center gap-2 text-sm font-bold text-navy"><ClipboardList className="h-4 w-4 text-brand" aria-hidden /> {o.player.intramuralName} requirements</p>
+      <dl className="grid gap-2">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-xs font-semibold text-slate">{k}</dt>
+            <dd className="text-[15px] text-ink">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {r.notes && <p className="rounded-xl bg-page p-3 text-sm text-slate">{r.notes}</p>}
+    </section>
+  );
+}
+
+/** Recent announcements & updates for parents with Full Name · Position Title. */
+export function UpdatesCard({ o }: { o: Overview }) {
+  const list = o.updates ?? [];
+  if (list.length === 0) return null;
+  return (
+    <ul className="grid gap-2.5">
+      {list.map((u) => (
+        <li key={u.id} className={`sheet ${u.urgent ? "ring-2 ring-bad/50" : ""}`}>
+          <div className="flex items-start gap-2.5">
+            <Megaphone className={`mt-0.5 h-4 w-4 shrink-0 ${u.urgent ? "text-bad" : "text-brand"}`} aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-navy">
+                {u.urgent && <span className="chip mr-1.5 bg-bad text-white">Urgent</span>}
+                {u.title}
+              </p>
+              <p className="mt-1 whitespace-pre-line text-[15px] text-ink">{u.body}</p>
+              <p className="mt-2 text-xs font-semibold text-slate">
+                <span className="text-navy">{formatAuthor(u.authorName, u.authorTitle) || "Ambassadors Team"}</span> · {dateTime12(u.createdAt)}
+              </p>
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -136,7 +222,8 @@ export function CoachTimeline({ o }: { o: Overview }) {
               <Icon className="h-3.5 w-3.5 text-white" aria-hidden />
             </span>
             <p className="text-xs font-semibold text-slate">
-              {shortDate(t.sessionDate ?? t.at.slice(0, 10))}{t.coach ? ` · ${t.coach}` : ""}
+              {shortDate(t.sessionDate ?? t.at.slice(0, 10))}
+              {formatAuthor(t.coach, t.coachTitle) ? ` · ${formatAuthor(t.coach, t.coachTitle)}` : ""}
             </p>
             <p className="font-bold text-navy">
               {t.type === "virtue"
@@ -159,9 +246,10 @@ const PAY_STATUS = {
   none: { label: "No fee set", cls: "bg-page text-slate" },
 };
 
-/** The term fee exactly as the Super Admin set it, with the M-PESA prompt if unpaid. */
+/** The term fee & M-PESA details configured by Admins, plus inline Airtable registration/STK M-PESA form. */
 export function PaymentCard({ o, childName, preview, onPaid }: { o: Overview; childName: string; preview?: boolean; onPaid: () => void }) {
   const [open, setOpen] = useState(false);
+  const [showForm, setShowForm] = useState(false);
   const p = o.payment;
   const s = PAY_STATUS[p.status];
   const number = p.method === "till" ? p.till : p.paybill;
@@ -174,25 +262,37 @@ export function PaymentCard({ o, childName, preview, onPaid }: { o: Overview; ch
             {p.balance > 0 ? money(p.balance, p.currency) : p.termFee ? money(p.termFee, p.currency) : money(0, p.currency)}
           </p>
           <p className="text-sm text-slate">
-            {p.balance > 0 ? "Due" : "Paid"}{p.termFee ? ` · term fee ${money(p.termFee, p.currency)}` : ""}
+            {p.balance > 0 ? "Due" : "Paid"}{p.termFee ? ` · fee ${money(p.termFee, p.currency)}` : ""}
             {p.deadline && p.balance > 0 ? ` · by ${shortDate(p.deadline)}` : ""}
           </p>
         </div>
         <span className={`chip mt-1 ${s.cls}`}>{s.label}</span>
       </div>
       {number && (
-        <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-page p-3 text-sm">
+        <dl className="mt-3 grid grid-cols-1 gap-2 rounded-xl bg-page p-3 text-sm sm:grid-cols-2">
           <div><dt className="text-slate">M-PESA {p.method === "till" ? "Till" : "Paybill"}</dt><dd className="font-bold text-navy">{number}</dd></div>
-          {p.method === "paybill" && <div><dt className="text-slate">Account</dt><dd className="font-bold text-navy">{p.accountReference}</dd></div>}
+          {p.method === "paybill" && <div><dt className="text-slate">Account reference</dt><dd className="font-bold text-navy">{p.accountReference}</dd></div>}
         </dl>
       )}
       {p.instructions && <p className="mt-3 text-[15px] text-ink">{p.instructions}</p>}
-      {p.balance > 0 && p.mpesaEnabled && !preview && (
-        <button className="btn mt-4 h-12 w-full bg-[#1f8a3b] text-base text-white hover:bg-[#1a7733]" onClick={() => setOpen(true)}>
-          <Smartphone className="h-5 w-5" aria-hidden /> Pay {money(p.balance, p.currency)} with M-PESA
-        </button>
+      <div className="mt-4 grid gap-2">
+        {p.balance > 0 && p.mpesaEnabled && !preview && (
+          <button className="btn h-12 w-full bg-[#1f8a3b] text-base text-white hover:bg-[#1a7733]" onClick={() => setOpen(true)}>
+            <Smartphone className="h-5 w-5" aria-hidden /> Pay {money(p.balance, p.currency)} with M-PESA
+          </button>
+        )}
+        {o.airtableFormUrl && !preview && (
+          <button type="button" className="btn-ghost h-11 w-full" onClick={() => setShowForm((v) => !v)}>
+            <ExternalLink className="h-4 w-4" aria-hidden /> {showForm ? "Hide" : "Open"} Session Registration & STK M-PESA Form
+          </button>
+        )}
+      </div>
+      {showForm && o.airtableFormUrl && !preview && (
+        <div className="mt-4">
+          <AirtableForm url={o.airtableFormUrl} schoolName={o.player.intramuralName} />
+        </div>
       )}
-      {p.balance > 0 && preview && <p className="mt-3 text-sm text-slate">The parent sees a "Pay with M-PESA" button here.</p>}
+      {p.balance > 0 && preview && <p className="mt-3 text-sm text-slate">The parent sees a "Pay with M-PESA" button and the registration form here.</p>}
       <MpesaModal open={open} onClose={() => setOpen(false)} playerId={o.player.id} childName={childName}
         amount={p.balance} currency={p.currency} onPaid={onPaid} />
     </section>

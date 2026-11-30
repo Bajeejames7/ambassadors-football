@@ -11,6 +11,40 @@ export const queryClient = new QueryClient({
 
 onSynced(() => void queryClient.invalidateQueries());
 
+export interface IntramuralRequirements {
+  kit?: string;
+  gearRules?: string;
+  arrivalTime?: string;
+  fieldRules?: string;
+  notes?: string;
+}
+
+export interface PaymentConfigSummary {
+  intramuralId: number;
+  termLabel: string;
+  feeAmount: number | null;
+  method: "paybill" | "till";
+  paybill: string;
+  till: string;
+  accountRefFormat: string;
+  deadline: string | null;
+  instructions: string;
+}
+
+export interface TeamUpdate {
+  id: number;
+  intramuralId: number;
+  intramuralName?: string;
+  authorId: number | null;
+  authorName: string;
+  authorTitle: string;
+  audience: "all" | "staff" | "parents";
+  title: string;
+  body: string;
+  urgent: boolean;
+  createdAt: string;
+}
+
 export interface Intramural {
   id: number;
   slug: string;
@@ -25,6 +59,7 @@ export interface Intramural {
   sessionEnd: string;
   location: string;
   dressCode: string;
+  requirements?: IntramuralRequirements;
   availabilityOptions: { id: string; label: string; tone: "good" | "ok" | "bad" }[];
   defaultRoles: string[];
   defaultSchedule: { time: string; activity: string }[];
@@ -34,7 +69,9 @@ export interface Intramural {
   termStart?: string | null;
   termEnd?: string | null;
   myAgeGroups?: string[];
+  myIntramuralRole?: "coach" | "coordinator" | null;
   assigned?: boolean;
+  paymentConfig?: PaymentConfigSummary | null;
   countryId: number;
   countryName: string;
   currency: string;

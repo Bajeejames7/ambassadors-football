@@ -18,23 +18,24 @@ playerRoutes.get("/intramurals/:id/players", async (req, res) => {
   const user = me(req);
   requireStaff(user);
   const id = Number(req.params.id);
-  await requirePermission(user, "roster.view", id);
+  const ref = await requirePermission(user, "roster.view", id);
   const q = String(req.query.q ?? "").trim().toLowerCase();
+  const canViewPayments = can(user, "can_view_payment_status", ref) || can(user, "payments.manage", ref);
   // ?mine=1 → only the age groups this coach works with here.
   const mine = req.query.mine === "1"
     ? (await one<{ ageGroups: string[] }>(`SELECT age_groups AS "ageGroups" FROM user_intramurals WHERE user_id = $1 AND intramural_id = $2`, [user.id, id]))?.ageGroups ?? []
     : [];
-  res.json(
-    await query(
-      `SELECT ${PLAYER_FIELDS}, ${GUARDIAN_FIELDS},
-              EXISTS (SELECT 1 FROM parent_children pc WHERE pc.player_id = p.id AND pc.verified_at IS NOT NULL) AS "hasParentAccount"
-         FROM players p WHERE p.intramural_id = $1 AND p.active
-          AND ($2 = '' OR lower(p.first_name || ' ' || p.last_name) LIKE '%' || $2 || '%')
-          AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
-        ORDER BY p.category, p.first_name, p.last_name`,
-      [id, q, mine],
-    ),
+  const rows = await query(
+    `SELECT ${PLAYER_FIELDS}, ${GUARDIAN_FIELDS},
+            EXISTS (SELECT 1 FROM parent_children pc WHERE pc.player_id = p.id AND pc.verified_at IS NOT NULL) AS "hasParentAccount",
+            (SELECT count(*)::int FROM unpaid_alerts ua WHERE ua.player_id = p.id AND ua.resolved_at IS NULL) AS "unpaidAlerts"
+       FROM players p WHERE p.intramural_id = $1 AND p.active
+        AND ($2 = '' OR lower(p.first_name || ' ' || p.last_name) LIKE '%' || $2 || '%')
+        AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
+      ORDER BY p.category, p.first_name, p.last_name`,
+    [id, q, mine],
   );
+  res.json(canViewPayments ? rows : rows.map(({ unpaidAlerts: _u, ...rest }) => rest));
 });
 
 playerRoutes.post("/intramurals/:id/players", async (req, res) => {
@@ -108,7 +109,7 @@ playerRoutes.get("/players/:id/progress", async (req, res) => {
       [p.id],
     ),
     query(
-      `SELECT f.id, f.category, f.rating, f.note, f.created_at AS "createdAt", u.name AS coach, s.date AS "sessionDate"
+      `SELECT f.id, f.category, f.rating, f.note, f.created_at AS "createdAt", u.name AS coach, u.position_title AS "coachTitle", s.date AS "sessionDate"
          FROM coach_feedback f LEFT JOIN users u ON u.id = f.coach_id LEFT JOIN sessions s ON s.id = f.session_id
         WHERE f.player_id = $1 ${staff ? "" : "AND f.visible_to_parent"} ORDER BY f.created_at DESC LIMIT 50`,
       [p.id],
@@ -131,7 +132,7 @@ playerRoutes.get("/players/:id/progress", async (req, res) => {
     ),
     query(
       `SELECT j.id, j.severity, j.body_part AS "bodyPart", j.description, j.action_taken AS "actionTaken",
-              j.created_at AS "createdAt", j.parent_acknowledged_at AS "acknowledgedAt", u.name AS "reportedBy"
+              j.created_at AS "createdAt", j.parent_acknowledged_at AS "acknowledgedAt", u.name AS "reportedBy", u.position_title AS "reportedByTitle"
          FROM injuries j LEFT JOIN users u ON u.id = j.reported_by WHERE j.player_id = $1 ORDER BY j.created_at DESC LIMIT 20`,
       [p.id],
     ),
@@ -252,7 +253,7 @@ playerRoutes.get("/players/:id/emergency", async (req, res) => {
   const user = me(req);
   requireStaff(user);
   const p = await requirePlayer(user, Number(req.params.id));
-  await requirePermission(user, "roster.view", p.intramuralId);
+  await requirePermission(user, "can_manage_players_attendance", p.intramuralId);
   const player = await one(
     `SELECT p.id, p.first_name AS "firstName", p.last_name AS "lastName", p.category, p.medical_notes AS "medicalNotes",
             p.guardian_name AS "guardianName", p.guardian_phone AS "guardianPhone", p.guardian_email AS "guardianEmail",

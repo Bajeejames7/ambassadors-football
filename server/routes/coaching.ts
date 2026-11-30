@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, me, requirePermission, requirePlayer, requireSee, requireStaff } from "../auth.js";
+import { HttpError, authorOf, can, me, requirePermission, requirePlayer, requireSee, requireStaff, visibleIntramuralIds } from "../auth.js";
 import { one, query } from "../db.js";
 import { ensureTermFees } from "../lib/termfees.js";
 import { isDate, today, addDays, weekdayOf } from "../util.js";
 import {
   addMentorshipLog, mentorshipInput, addTally, tallyInput, saveEquipmentCheck, equipmentInput, sessionReportInput, submitSessionReport,
 } from "../lib/field.js";
-import { notify, parentsOf } from "../lib/notify.js";
+import { notify, parentsInIntramural, parentsOf, staffInIntramural } from "../lib/notify.js";
 
 /** Mentorship logs, tally & awards, equipment checks, notifications. */
 export const coachingRoutes = Router();
@@ -112,7 +112,13 @@ coachingRoutes.post("/intramurals/:id/awards", async (req, res) => {
     [id, a.playerId, a.sessionId ?? null, weekOf, a.award, a.virtue, a.reason, user.id],
   );
   const first = (await one(`SELECT first_name FROM players WHERE id = $1`, [a.playerId])).first_name;
-  await notify(await parentsOf(a.playerId), { kind: "award", title: `${first} received the ${a.award}! 🏅`, body: a.reason, link: `/child/${a.playerId}` });
+  await notify(await parentsOf(a.playerId), {
+    kind: "award",
+    title: `${first} received the ${a.award}! 🏅`,
+    body: a.reason,
+    link: `/child/${a.playerId}`,
+    ...authorOf(user, id),
+  });
   res.status(201).json(row);
 });
 
@@ -145,11 +151,110 @@ coachingRoutes.get("/notifications", async (req, res) => {
   const user = me(req);
   res.json(
     await query(
-      `SELECT id, kind, title, body, link, urgent, read_at AS "readAt", created_at AS "createdAt"
+      `SELECT id, kind, title, body, link, urgent, author_name AS "authorName", author_title AS "authorTitle",
+              read_at AS "readAt", created_at AS "createdAt"
          FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 60`,
       [user.id],
     ),
   );
+});
+
+// ---- team updates & parent alerts (with Full Name · Position Title) ------------------------
+
+coachingRoutes.get("/updates", async (req, res) => {
+  const user = me(req);
+  const ids = visibleIntramuralIds(user);
+  const parentOnly = user.role === "parent";
+  res.json(
+    await query(
+      `SELECT u.id, u.intramural_id AS "intramuralId", i.name AS "intramuralName", i.short_code AS "shortCode", i.color,
+              u.author_id AS "authorId", u.author_name AS "authorName", u.author_title AS "authorTitle",
+              u.audience, u.title, u.body, u.urgent, u.created_at AS "createdAt"
+         FROM team_updates u JOIN intramurals i ON i.id = u.intramural_id
+        WHERE NOT i.archived
+          AND ($1::int[] IS NULL OR u.intramural_id = ANY($1::int[]))
+          AND (NOT $2 OR u.audience IN ('all', 'parents'))
+        ORDER BY u.created_at DESC LIMIT 60`,
+      [ids, parentOnly],
+    ),
+  );
+});
+
+coachingRoutes.get("/intramurals/:id/updates", async (req, res) => {
+  const user = me(req);
+  const id = Number(req.params.id);
+  await requireSee(user, id);
+  const parentOnly = user.role === "parent";
+  res.json(
+    await query(
+      `SELECT id, intramural_id AS "intramuralId", author_id AS "authorId",
+              author_name AS "authorName", author_title AS "authorTitle",
+              audience, title, body, urgent, created_at AS "createdAt"
+         FROM team_updates
+        WHERE intramural_id = $1 AND (NOT $2 OR audience IN ('all', 'parents'))
+        ORDER BY created_at DESC LIMIT 60`,
+      [id, parentOnly],
+    ),
+  );
+});
+
+const updatePostInput = z.object({
+  title: z.string().trim().min(2, "Enter a headline for the update").max(160),
+  body: z.string().trim().min(2, "Write your message").max(4000),
+  audience: z.enum(["all", "staff", "parents"]).default("all"),
+  urgent: z.boolean().default(false),
+});
+
+coachingRoutes.post("/intramurals/:id/updates", async (req, res) => {
+  const user = me(req);
+  requireStaff(user);
+  const id = Number(req.params.id);
+  await requirePermission(user, "can_post_updates", id);
+  const input = updatePostInput.parse(req.body);
+  const author = authorOf(user, id);
+  const intramural = await one<{ name: string }>(`SELECT name FROM intramurals WHERE id = $1`, [id]);
+  const row = await one(
+    `INSERT INTO team_updates (intramural_id, author_id, author_name, author_title, audience, title, body, urgent)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     RETURNING id, intramural_id AS "intramuralId", author_id AS "authorId", author_name AS "authorName",
+               author_title AS "authorTitle", audience, title, body, urgent, created_at AS "createdAt"`,
+    [id, user.id, author.authorName, author.authorTitle, input.audience, input.title, input.body, input.urgent],
+  );
+  const recipients: number[] = [];
+  if (input.audience === "all" || input.audience === "staff") {
+    recipients.push(...(await staffInIntramural(id)));
+  }
+  if (input.audience === "all" || input.audience === "parents") {
+    recipients.push(...(await parentsInIntramural(id)));
+  }
+  const targets = recipients.filter((uid) => uid !== user.id);
+  if (targets.length) {
+    await notify(targets, {
+      kind: "update",
+      urgent: input.urgent,
+      title: `${intramural?.name ? `${intramural.name}: ` : ""}${input.title}`,
+      body: input.body,
+      link: input.audience === "parents" ? "/" : `/i/${id}/updates`,
+      ...author,
+    });
+  }
+  res.status(201).json(row);
+});
+
+coachingRoutes.delete("/updates/:id", async (req, res) => {
+  const user = me(req);
+  requireStaff(user);
+  const row = await one<{ id: number; intramuralId: number; authorId: number | null }>(
+    `SELECT id, intramural_id AS "intramuralId", author_id AS "authorId" FROM team_updates WHERE id = $1`,
+    [Number(req.params.id)],
+  );
+  if (!row) throw new HttpError(404, "Update not found");
+  const ref = await requireSee(user, row.intramuralId);
+  if (!user.isSuperAdmin && row.authorId !== user.id && !can(user, "can_post_updates", ref)) {
+    throw new HttpError(403, "You cannot delete this update");
+  }
+  await query(`DELETE FROM team_updates WHERE id = $1`, [row.id]);
+  res.json({ ok: true });
 });
 
 coachingRoutes.post("/notifications/read", async (req, res) => {
@@ -209,7 +314,8 @@ coachingRoutes.get("/intramurals/:id/reports", async (req, res) => {
     await query(
       `SELECT r.id, r.session_id AS "sessionId", s.date AS "sessionDate", s.kind, r.age_group AS "ageGroup",
               r.present_count AS "presentCount", r.roster_count AS "rosterCount", r.attendance_summary AS "attendanceSummary",
-              r.player_progress AS "playerProgress", r.pitch_notes AS "pitchNotes", r.created_at AS "createdAt", u.name AS coach
+              r.player_progress AS "playerProgress", r.pitch_notes AS "pitchNotes", r.created_at AS "createdAt",
+              u.name AS coach, u.position_title AS "coachTitle"
          FROM session_reports r JOIN sessions s ON s.id = r.session_id LEFT JOIN users u ON u.id = r.coach_id
         WHERE s.intramural_id = $1 AND ($2 OR r.coach_id = $3)
         ORDER BY r.created_at DESC LIMIT 100`,
@@ -220,8 +326,7 @@ coachingRoutes.get("/intramurals/:id/reports", async (req, res) => {
 
 /**
  * The schools and clubs a parent can register with, each with its own Airtable
- * registration & M-PESA form. Only public details (no rosters), so parents
- * waiting for approval can register too.
+ * registration & M-PESA form, payment details, and school requirements.
  */
 coachingRoutes.get("/parent/programs", async (req, res) => {
   const user = me(req);
@@ -229,9 +334,16 @@ coachingRoutes.get("/parent/programs", async (req, res) => {
     await query(
       `SELECT i.id, i.name, i.short_code AS "shortCode", i.color, i.logo, i.kind, i.program_mode AS "programMode",
               i.session_weekday AS "sessionWeekday", to_char(i.session_start,'HH24:MI') AS "sessionStart",
-              to_char(i.session_end,'HH24:MI') AS "sessionEnd", i.location,
+              to_char(i.session_end,'HH24:MI') AS "sessionEnd", i.location, i.dress_code AS "dressCode",
+              i.requirements, i.categories, c.currency,
+              pc.term_label AS "termLabel", pc.fee_amount AS "feeAmount", coalesce(pc.method, 'paybill') AS "paymentMethod",
+              coalesce(pc.paybill, '') AS paybill, coalesce(pc.till, '') AS till,
+              coalesce(pc.account_ref_format, '{CODE}-{CHILD}') AS "accountRefFormat",
+              to_char(pc.deadline, 'YYYY-MM-DD') AS "paymentDeadline", coalesce(pc.instructions, '') AS "paymentInstructions",
               a.form_url AS "formUrl", (i.id = ANY($2::int[])) AS "mine"
-         FROM intramurals i LEFT JOIN airtable_configs a ON a.intramural_id = i.id
+         FROM intramurals i JOIN countries c ON c.id = i.country_id
+         LEFT JOIN airtable_configs a ON a.intramural_id = i.id
+         LEFT JOIN payment_configs pc ON pc.intramural_id = i.id
         WHERE NOT i.archived AND ($1::int IS NULL OR i.country_id = $1)
         ORDER BY (i.id = ANY($2::int[])) DESC, i.position, i.name`,
       [user.isSuperAdmin ? null : user.countryId, user.childIntramurals],

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, type Me, requirePermission, requireStaff, requireSee, intramuralRef } from "../auth.js";
+import { HttpError, type Me, authorOf, requirePermission, requireStaff, requireSee, intramuralRef } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { titleCaseName, normalizePhone, normalizeEmail, isDate, ageGroupFor, seasonOf, today } from "../util.js";
 import { allAdmins, notify, parentsOf } from "./notify.js";
@@ -80,6 +80,7 @@ export const playerInput = z.object({
   guardianEmail: z.string().max(200).default(""),
   guardianPhone: z.string().max(30).default(""),
   medicalNotes: z.string().max(1000).default(""),
+  parentId: z.number().int().nullable().optional(),
   walkIn: z.boolean().default(false),
   /** Walk-ins registered on the pitch are usually checked in at the same time (even offline). */
   checkIn: z.object({ sessionId: z.number().int(), status: z.enum(["present", "late"]), recordedAt: isoTime }).optional(),
@@ -126,6 +127,15 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
          input.clientId ?? null, me.id, birthYear],
       )
     ).rows[0];
+    // If an admin selected a registered parent account, link & verify immediately.
+    if (input.parentId && me.isSuperAdmin) {
+      await c.query(
+        `INSERT INTO parent_children (parent_id, player_id, verified_by, verified_at)
+         SELECT id, $1, $3, now() FROM users WHERE id = $2 AND role = 'parent'
+         ON CONFLICT (parent_id, player_id) DO UPDATE SET verified_by = $3, verified_at = coalesce(parent_children.verified_at, now())`,
+        [created.id, input.parentId, me.id],
+      );
+    }
     // Link any parent account already registered with this email/phone (still needs approval).
     if (email || phone) {
       await c.query(
@@ -284,6 +294,7 @@ export async function reportInjury(me: Me, input: z.infer<typeof injuryInput>) {
       title: `${player.firstName} picked up ${what}${input.bodyPart ? ` (${input.bodyPart})` : ""}`,
       body: [input.description, input.actionTaken && `Action taken: ${input.actionTaken}`].filter(Boolean).join("\n"),
       link: `/child/${input.playerId}`,
+      ...authorOf(me, player.intramuralId),
     });
   }
   return { id: row?.id ?? null, duplicate: !row };
@@ -347,6 +358,7 @@ export async function submitSessionReport(me: Me, input: z.infer<typeof sessionR
       title: `Session report: ${s.name}${input.ageGroup ? ` ${input.ageGroup}` : ""}, ${s.date}`,
       body: `${me.name}: ${input.presentCount}/${input.rosterCount} present. ${input.attendanceSummary}`.trim(),
       link: `/i/${s.intramuralId}/reports`,
+      ...authorOf(me, s.intramuralId),
     });
   }
   return { id: row?.id ?? null, duplicate: !row };

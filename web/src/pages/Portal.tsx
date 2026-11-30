@@ -51,7 +51,7 @@ export function PreviewBanner() {
 export function WrongDoor() {
   const { me, signOut } = useAuth();
   return (
-    <div className="photo-navy grid min-h-screen place-items-center px-5 text-white">
+    <div className="photo-navy grid min-h-[100dvh] place-items-center px-5 text-white">
       <div className="w-full max-w-sm rounded-[26px] bg-white p-6 text-ink">
         <img src={asset("logo.jpg")} alt="" className="h-12 w-12 rounded-lg" />
         <h1 className="condensed mt-4 text-2xl text-navy">This is the parent portal</h1>

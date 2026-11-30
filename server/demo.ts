@@ -26,22 +26,30 @@ export async function seedDemo(): Promise<boolean> {
   await query(`UPDATE intramurals SET location = 'Rafiki main field', dress_code = 'Navy training top, shorts, shin guards, water bottle' WHERE id = $1`, [rafiki]);
   const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
 
-  async function user(email: string, name: string, phone: string, role: string, status = "active") {
+  async function user(email: string, name: string, phone: string, role: string, status = "active", positionTitle = "") {
     const row = await one(
-      `INSERT INTO users (email, phone, name, password_hash, role, status, country_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (lower(email)) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
-      [email, phone, name, hash, role, status, ke],
+      `INSERT INTO users (email, phone, name, position_title, password_hash, role, status, country_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (lower(email)) DO UPDATE SET name = EXCLUDED.name, position_title = EXCLUDED.position_title RETURNING id`,
+      [email, phone, name, positionTitle, hash, role, status, ke],
     );
     return row.id as number;
   }
-  const creator = await user(DEMO_ACCOUNTS[0].email, "Abel Kamau", "+254700100100", "super_admin");
-  const admin = await user(DEMO_ACCOUNTS[1].email, "Kate Agosa", "+254700100101", "admin");
-  const coachA = await user(DEMO_ACCOUNTS[2].email, "Denilson Mwenjwa", "+254700100102", "coach");
-  const coachB = await user("faith@demo.ambassadors", "Faith Wambui", "+254700100103", "coach");
+  const creator = await user(DEMO_ACCOUNTS[0].email, "Abel Kamau", "+254700100100", "super_admin", "active", "Super Admin");
+  const admin = await user(DEMO_ACCOUNTS[1].email, "Kate Agosa", "+254700100101", "admin", "active", "Human Resource");
+  const coachA = await user(DEMO_ACCOUNTS[2].email, "Denilson Mwenjwa", "+254700100102", "coach", "active", "Intramural Coordinator");
+  const coachB = await user("faith@demo.ambassadors", "Faith Wambui", "+254700100103", "coach", "active", "Head Coach");
   const parent = await user(DEMO_ACCOUNTS[3].email, "Grace Otieno", "+254711111111", "parent");
-  for (const u of [admin, coachA, coachB]) await query(`INSERT INTO user_intramurals VALUES ($1,$2) ON CONFLICT DO NOTHING`, [u, rafiki]);
+  await query(`INSERT INTO user_intramurals (user_id, intramural_id, intramural_role) VALUES ($1,$2,'coordinator') ON CONFLICT DO NOTHING`, [admin, rafiki]);
+  await query(`INSERT INTO user_intramurals (user_id, intramural_id, intramural_role) VALUES ($1,$2,'coordinator') ON CONFLICT DO NOTHING`, [coachA, rafiki]);
+  await query(`INSERT INTO user_intramurals (user_id, intramural_id, intramural_role) VALUES ($1,$2,'coach') ON CONFLICT DO NOTHING`, [coachB, rafiki]);
   await query(`INSERT INTO user_permissions (user_id, permission) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [admin, [...ADMIN_PERMISSIONS]]);
-  await query(`INSERT INTO user_permissions (user_id, permission, intramural_id, granted_by) VALUES ($1,'attendance.take',$2,$3),($1,'players.register',$2,$3),($1,'equipment.check',$2,$3) ON CONFLICT DO NOTHING`, [coachA, rafiki, admin]);
+  await query(
+    `INSERT INTO user_permissions (user_id, permission, intramural_id, granted_by)
+     VALUES ($1,'attendance.take',$2,$3),($1,'players.register',$2,$3),($1,'equipment.check',$2,$3),
+            ($1,'can_manage_players_attendance',$2,$3),($1,'can_post_updates',$2,$3),($1,'can_manage_virtues_or_events',$2,$3)
+     ON CONFLICT DO NOTHING`,
+    [coachA, rafiki, admin],
+  );
 
   const names = [
     ["Amani", "Otieno", "U9", "wisdom"], ["Neema", "Otieno", "U7", "justice"], ["Baraka", "Kiprop", "U9", "fortitude"], ["Zawadi", "Njeri", "U11", "temperance"],
@@ -124,9 +132,15 @@ export async function seedDemo(): Promise<boolean> {
   await query(`INSERT INTO sessions (intramural_id, date, kind, title, opponent, start_time, end_time, location, dress_code, travel_notes, roles, version)
     VALUES ($1,$2,'match','','Daniels School',time '09:30',time '12:00','Daniels School main pitch','Full navy match kit','Bus leaves the Rafiki front gate at 8:15 AM. Pick-up back at Rafiki at 12:45 PM.','[]',2)
     ON CONFLICT DO NOTHING`, [rafiki, nextWeekday(6, addDays(t, 1))]);
-  await query(`INSERT INTO notifications (user_id, kind, title, body, link, urgent) VALUES
-    ($1,'award','Amani received the Fortitude Award! 🏅','Kept encouraging his team after going 2–0 down.','/child/' || $2::text, false),
-    ($1,'schedule','Match vs Daniels School on Saturday','9:30 AM – 12:00 PM\nDaniels School main pitch','/schedule', false)`, [parent, amani]);
+  await query(`INSERT INTO notifications (user_id, kind, title, body, link, urgent, author_name, author_title) VALUES
+    ($1,'award','Amani received the Fortitude Award! 🏅','Kept encouraging his team after going 2–0 down.','/child/' || $2::text, false, 'Denilson Mwenjwa', 'Intramural Coordinator'),
+    ($1,'schedule','Match vs Daniels School on Saturday','9:30 AM – 12:00 PM\nDaniels School main pitch','/schedule', false, 'Kate Agosa', 'Human Resource')`, [parent, amani]);
+  await query(
+    `INSERT INTO team_updates (intramural_id, author_id, author_name, author_title, audience, title, body, urgent) VALUES
+      ($1, $2, 'Kate Agosa', 'Human Resource', 'all', 'Term 3 Kit & Shin Guards Reminder', 'Please ensure every player brings shin guards, navy kit, and a labelled water bottle for Tuesday sessions.', false),
+      ($1, $3, 'Denilson Mwenjwa', 'Intramural Coordinator', 'parents', 'Saturday Match Bus Departure', 'The school bus leaves the Rafiki front gate at 8:15 AM sharp for the match at The Daniels Schools.', true)`,
+    [rafiki, admin, coachA],
+  );
   return true;
 }
 
@@ -260,4 +274,44 @@ export async function seedDemoTerm(): Promise<void> {
      ON CONFLICT DO NOTHING`,
   );
   await query(`INSERT INTO app_settings (key, value) VALUES ('demo_term_seeded', '1') ON CONFLICT DO NOTHING`);
+}
+
+/**
+ * Demo top-up for position titles, per-intramural roles, granular coach
+ * privileges, and sample attributed team updates on existing demo databases.
+ */
+export async function seedDemoTitles(): Promise<void> {
+  if (await one(`SELECT 1 FROM app_settings WHERE key = 'demo_titles_seeded'`)) return;
+  const rafiki = await one(`SELECT id FROM intramurals WHERE slug = 'rafiki'`);
+  if (!rafiki) return;
+  const titles: [string, string][] = [
+    [DEMO_ACCOUNTS[0].email, "Super Admin"],
+    [DEMO_ACCOUNTS[1].email, "Human Resource"],
+    [DEMO_ACCOUNTS[2].email, "Intramural Coordinator"],
+    ["faith@demo.ambassadors", "Head Coach"],
+  ];
+  for (const [email, title] of titles) {
+    await query(`UPDATE users SET position_title = $2 WHERE lower(email) = lower($1) AND position_title = ''`, [email, title]);
+  }
+  const admin = await one(`SELECT id FROM users WHERE lower(email) = lower($1)`, [DEMO_ACCOUNTS[1].email]);
+  const coach = await one(`SELECT id FROM users WHERE lower(email) = lower($1)`, [DEMO_ACCOUNTS[2].email]);
+  if (coach) {
+    await query(`UPDATE user_intramurals SET intramural_role = 'coordinator' WHERE user_id = $1 AND intramural_id = $2`, [coach.id, rafiki.id]);
+    await query(
+      `INSERT INTO user_permissions (user_id, permission, intramural_id, granted_by)
+       VALUES ($1,'can_manage_players_attendance',$2,$3),($1,'can_post_updates',$2,$3),($1,'can_manage_virtues_or_events',$2,$3)
+       ON CONFLICT DO NOTHING`,
+      [coach.id, rafiki.id, admin?.id ?? null],
+    );
+  }
+  const hasUpdates = await one(`SELECT 1 FROM team_updates WHERE intramural_id = $1 LIMIT 1`, [rafiki.id]);
+  if (!hasUpdates && admin && coach) {
+    await query(
+      `INSERT INTO team_updates (intramural_id, author_id, author_name, author_title, audience, title, body, urgent) VALUES
+        ($1, $2, 'Kate Agosa', 'Human Resource', 'all', 'Term 3 Kit & Shin Guards Reminder', 'Please ensure every player brings shin guards, navy kit, and a labelled water bottle for Tuesday sessions.', false),
+        ($1, $3, 'Denilson Mwenjwa', 'Intramural Coordinator', 'parents', 'Saturday Match Bus Departure', 'The school bus leaves the Rafiki front gate at 8:15 AM sharp for the match at The Daniels Schools.', true)`,
+      [rafiki.id, admin.id, coach.id],
+    );
+  }
+  await query(`INSERT INTO app_settings (key, value) VALUES ('demo_titles_seeded', '1') ON CONFLICT DO NOTHING`);
 }

@@ -220,7 +220,7 @@ function WalkIn({ sessionId, intramural, onDone }: { sessionId: number; intramur
       )}
       <form onSubmit={submit} className="sheet grid gap-3">
         <h2 className="condensed text-lg text-navy">Register a walk-in player</h2>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="wf">First name</label><NameInput id="wf" value={f.firstName} onChange={(v) => setF({ ...f, firstName: v })} required autoComplete="off" /></div>
           <div><label className="label" htmlFor="wl">Last name</label><NameInput id="wl" value={f.lastName} onChange={(v) => setF({ ...f, lastName: v })} autoComplete="off" /></div>
         </div>
@@ -231,7 +231,7 @@ function WalkIn({ sessionId, intramural, onDone }: { sessionId: number; intramur
           </select>
         </div>
         <div><label className="label" htmlFor="wg">Parent or guardian</label><NameInput id="wg" value={f.guardianName} onChange={(v) => setF({ ...f, guardianName: v })} autoComplete="off" /></div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="wp">Parent phone</label><input id="wp" className="field" type="tel" value={f.guardianPhone} onChange={(e) => setF({ ...f, guardianPhone: e.target.value })} /></div>
           <div><label className="label" htmlFor="we">Parent email</label><input id="we" className="field" type="email" value={f.guardianEmail} onChange={(e) => setF({ ...f, guardianEmail: e.target.value })} /></div>
         </div>
@@ -389,9 +389,9 @@ function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramu
             {(roll.data?.entries ?? []).map((p) => <option key={p.playerId} value={p.playerId}>{p.firstName} {p.lastName}</option>)}
           </select>
         </div>
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           {(["knock", "minor", "moderate", "serious"] as const).map((sv) => (
-            <button type="button" key={sv} onClick={() => setJ({ ...j, severity: sv })} className={`rounded-lg px-1 py-2 text-xs font-semibold ring-1 ${j.severity === sv ? (sv === "serious" || sv === "moderate" ? "bg-bad text-white ring-bad" : "bg-navy text-white ring-navy") : "ring-line"}`}>
+            <button type="button" key={sv} onClick={() => setJ({ ...j, severity: sv })} className={`min-h-11 rounded-lg px-2 py-2 text-xs font-semibold ring-1 ${j.severity === sv ? (sv === "serious" || sv === "moderate" ? "bg-bad text-white ring-bad" : "bg-navy text-white ring-navy") : "ring-line"}`}>
               {sv[0].toUpperCase() + sv.slice(1)}
             </button>
           ))}

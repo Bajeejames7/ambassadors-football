@@ -65,6 +65,15 @@ export const VIRTUE_LABELS: Record<string, string> = {
   temperance: "Temperance", wisdom: "Wisdom", fortitude: "Fortitude", justice: "Justice", teamwork: "Teamwork", discipline: "Discipline",
 };
 
+export const INTRAMURAL_PRIVILEGE_META = [
+  { key: "can_edit_schedule", label: "Edit schedule & times", desc: "Edit session run-of-show & times" },
+  { key: "can_assign_coach_roles", label: "Assign coach roles", desc: "Assign session duties" },
+  { key: "can_manage_players_attendance", label: "Players, attendance & injury contacts", desc: "Take age-group attendance & view injury contacts" },
+  { key: "can_post_updates", label: "Post updates & alerts", desc: "Post announcements to coaches or parents" },
+  { key: "can_manage_virtues_or_events", label: "Manage Virtue Teams / Camps", desc: "Manage Rafiki's 4 Virtue Teams or club camp events" },
+  { key: "can_view_payment_status", label: "View payment status", desc: "View unpaid session flags" },
+] as const;
+
 export const PERMISSION_LABELS: Record<string, string> = {
   "schedules.edit": "Can edit schedules and Setup",
   "players.register": "Can register players",
@@ -77,7 +86,21 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "reports.generate": "Can generate matchday reports",
   "privileges.grant": "Can grant field privileges to coaches",
   "country.override": "Can work outside their country",
+  "can_edit_schedule": "Edit session run-of-show & times",
+  "can_assign_coach_roles": "Assign session duties",
+  "can_manage_players_attendance": "Take attendance & view injury contacts",
+  "can_post_updates": "Post announcements & alerts",
+  "can_manage_virtues_or_events": "Manage Virtue Teams / Camp events",
+  "can_view_payment_status": "View unpaid session flags",
 };
+
+/** "Jane Doe · Human Resource" */
+export function formatAuthor(name?: string | null, title?: string | null): string {
+  const n = (name ?? "").trim();
+  const t = (title ?? "").trim();
+  if (n && t) return `${n} · ${t}`;
+  return n || t || "";
+}
 
 export const AGE_GROUPS = ["U7", "U9", "U11", "U13", "U15", "U17"];
 

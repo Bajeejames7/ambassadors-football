@@ -524,6 +524,48 @@ const migrations: { id: string; sql: string }[] = [
       CREATE INDEX sessions_date_only_idx ON sessions (date);
     `,
   },
+  {
+    id: "005_titles_roles_updates_requirements",
+    sql: `
+      -- Organisational position / title on staff & admin accounts (e.g. "Human Resource", "Intramural Coordinator").
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS position_title text NOT NULL DEFAULT '';
+
+      -- Per-intramural role for coaches and coordinators.
+      ALTER TABLE user_intramurals ADD COLUMN IF NOT EXISTS intramural_role text NOT NULL DEFAULT 'coach'
+        CHECK (intramural_role IN ('coach', 'coordinator'));
+
+      -- School / club-specific requirements edited by Admins and shown to coaches and parents.
+      ALTER TABLE intramurals ADD COLUMN IF NOT EXISTS requirements jsonb NOT NULL DEFAULT '{}';
+
+      UPDATE intramurals SET requirements = CASE slug
+        WHEN 'rafiki' THEN '{"kit":"Navy training jersey, navy shorts, long socks, football boots or turf trainers","gearRules":"Shin guards and a labelled water bottle are mandatory for every session.","arrivalTime":"Arrive by 3:05 PM; warm-up starts promptly at 3:15 PM.","fieldRules":"Check in with your age-group coach at the pitch entrance; release at front security gate at 4:40 PM.","notes":"Rafiki Classical runs the 4 Virtue Teams system (Wisdom, Justice, Fortitude, Temperance)."}'::jsonb
+        WHEN 'daniels' THEN '{"kit":"Ambassadors training kit, shorts, football boots or trainers","gearRules":"Shin guards and a labelled water bottle are required.","arrivalTime":"Arrive 10 minutes before session start.","fieldRules":"Wait at the main pitch sideline until your coach calls your age group.","notes":""}'::jsonb
+        WHEN 'icc-imara' THEN '{"kit":"Club jersey, shorts, turf boots / astro trainers (no metal studs)","gearRules":"Shin guards and water bottle required at every session.","arrivalTime":"Arrive 10 minutes early for check-in.","fieldRules":"Roof pitch rules: turf trainers only; no food on the playing surface.","notes":"Club mode: weekly training plus special clinics and camps."}'::jsonb
+        WHEN 'rosslyn' THEN '{"kit":"Club kit, shorts, football boots, sun hat for camp days","gearRules":"Shin guards, water bottle, and packed lunch on full-day camps.","arrivalTime":"Arrive 10–15 minutes before start time at the Rosslyn main gate.","fieldRules":"Parents sign out players at the gate after dismissal.","notes":"Club mode: manages special events, clinics, tournaments, and Summer Camp."}'::jsonb
+        ELSE '{"kit":"Training top, shorts, football boots or turf trainers","gearRules":"Shin guards and a water bottle are required.","arrivalTime":"Arrive 10 minutes before session start.","fieldRules":"Check in with your coach before entering the pitch.","notes":""}'::jsonb
+      END
+      WHERE requirements = '{}'::jsonb;
+
+      -- Author attribution on notifications so alerts always show Full Name · Position Title.
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS author_name text NOT NULL DEFAULT '';
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS author_title text NOT NULL DEFAULT '';
+
+      -- Team updates & parent announcements posted per intramural with author attribution.
+      CREATE TABLE IF NOT EXISTS team_updates (
+        id            serial PRIMARY KEY,
+        intramural_id int NOT NULL REFERENCES intramurals(id) ON DELETE CASCADE,
+        author_id     int REFERENCES users(id) ON DELETE SET NULL,
+        author_name   text NOT NULL DEFAULT '',
+        author_title  text NOT NULL DEFAULT '',
+        audience      text NOT NULL DEFAULT 'all' CHECK (audience IN ('all', 'staff', 'parents')),
+        title         text NOT NULL,
+        body          text NOT NULL DEFAULT '',
+        urgent        boolean NOT NULL DEFAULT false,
+        created_at    timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS team_updates_intramural_idx ON team_updates (intramural_id, created_at DESC);
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {

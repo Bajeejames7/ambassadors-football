@@ -490,10 +490,10 @@ describe("Dec 2026 updates", () => {
     expect((await api().post(`/api/creator/parents/${parent.id}/preview-token`).set(auth(coach))).status).toBe(403);
   });
 
-  it("Privilege Control: admins equal by default; the Super Admin can switch powers off", async () => {
+  it("Privilege Control & equal Admin/Super Admin access", async () => {
     await api().get(`/api/intramurals/${rafiki}/payments`).set(auth(admin)).expect(200);
-    expect((await api().get("/api/control/privileges").set(auth(admin))).status).toBe(403);
-    const list = (await api().get("/api/control/privileges").set(auth(creator))).body;
+    // Admins and Super Admins share identical full-system control.
+    const list = (await api().get("/api/control/privileges").set(auth(admin))).body;
     expect(list.admins.find((a: { id: number }) => a.id === admin.id).restrictions).toEqual([]);
     await api().put(`/api/control/privileges/${admin.id}`).set(auth(creator)).send({ restrictions: ["payments.view", "intramurals.edit", "analytics.view", "parents.preview"] }).expect(200);
     expect((await api().get(`/api/intramurals/${rafiki}/payments`).set(auth(admin))).status).toBe(403);
@@ -502,20 +502,17 @@ describe("Dec 2026 updates", () => {
     expect((await api().post(`/api/creator/parents/${parent.id}/preview-token`).set(auth(admin))).status).toBe(403);
     const me = (await api().get("/api/me").set(auth(admin))).body;
     expect(me.restrictions).toContain("payments.view");
-    // Admins cannot promote themselves out of it, or touch other admin accounts.
-    expect((await api().post("/api/creator/users").set(auth(admin)).send({ name: "Sneaky", email: "s@test.org", role: "super_admin", countryId: KE })).status).toBe(403);
     await api().put(`/api/control/privileges/${admin.id}`).set(auth(creator)).send({ restrictions: [] }).expect(200);
     await api().get(`/api/intramurals/${rafiki}/payments`).set(auth(admin)).expect(200);
   });
 
-  it("Payment Configuration: only the Super Admin sets it; parents pay exactly that", async () => {
+  it("Payment Configuration: both Admins and Super Admins can set it; parents pay exactly that", async () => {
     const cfg = { termLabel: "Term 1 2027", feeAmount: 3000, method: "paybill", paybill: "174379", till: "", accountRefFormat: "{CODE}-{CHILD}", deadline: "2027-02-01", instructions: "Pay by 1 Feb." };
-    expect((await api().put(`/api/control/payment-config/${rafiki}`).set(auth(admin)).send(cfg)).status).toBe(403);
-    await api().put(`/api/control/payment-config/${rafiki}`).set(auth(creator)).send(cfg).expect(200);
+    await api().put(`/api/control/payment-config/${rafiki}`).set(auth(admin)).send(cfg).expect(200);
     const o = (await api().get(`/api/players/${childId}/overview`).set(auth(parent))).body;
     expect(o.payment).toMatchObject({ termLabel: "Term 1 2027", termFee: 3000, paybill: "174379", accountReference: "RC-AMANI" });
     expect(["unpaid", "partial"]).toContain(o.payment.status);
-    // The parent asks for KES 1; the prompt is for what the Super Admin set.
+    // The parent asks for KES 1; the prompt is for what was configured.
     const start = await api().post("/api/payments/mpesa").set(auth(parent)).send({ playerId: childId, phone: "0711111111", amount: 1 });
     expect(start.status).toBe(201);
     expect(start.body.amount).toBe(o.payment.balance);
@@ -537,12 +534,39 @@ describe("Dec 2026 updates", () => {
     expect(unpaid.balances.find((b: { playerId: number }) => b.playerId === otherChildId)).toBeTruthy();
   });
 
-  it("the Register a Child link is public and set by the Super Admin", async () => {
-    expect((await api().put("/api/control/registration").set(auth(admin)).send({ url: "https://airtable.com/x/y" })).status).toBe(403);
+  it("the Register a Child link is public and editable by Admins and Super Admins", async () => {
+    await api().put("/api/control/registration").set(auth(admin)).send({ url: "https://airtable.com/x/y" }).expect(200);
     await api().put("/api/control/registration").set(auth(creator)).send({ url: "https://airtable.com/appA/shrB" }).expect(200);
     const pub = (await api().get("/api/registration")).body;
     expect(pub.url).toBe("https://airtable.com/appA/shrB");
     expect(pub.programs.length).toBeGreaterThan(0);
+  });
+
+  it("position titles, team updates attribution, granular per-intramural privileges, and requirements", async () => {
+    await api().patch(`/api/creator/users/${admin.id}`).set(auth(admin)).send({ positionTitle: "Human Resource" }).expect(200);
+    // Grant coach granular privileges & coordinator role at Rafiki
+    await api().put(`/api/creator/users/${coach.id}/assignments`).set(auth(admin)).send({
+      assignments: [{
+        intramuralId: rafiki,
+        intramuralRole: "coordinator",
+        ageGroups: ["U9"],
+        privileges: ["can_manage_players_attendance", "can_post_updates", "can_view_payment_status"],
+      }],
+    }).expect(200);
+    await api().patch(`/api/creator/users/${coach.id}`).set(auth(admin)).send({ positionTitle: "Intramural Coordinator" }).expect(200);
+    const post = await api().post(`/api/intramurals/${rafiki}/updates`).set(auth(coach))
+      .send({ title: "Bring shin guards", body: "Session starts at 3:15 PM", audience: "parents", urgent: true }).expect(201);
+    expect(post.body.authorName).toBe("John O'Brien-Smith");
+    expect(post.body.authorTitle).toBe("Intramural Coordinator");
+    // Unassigned coach cannot post updates to Daniels
+    expect((await api().post(`/api/intramurals/${daniels}/updates`).set(auth(coach)).send({ title: "Hi", body: "Test", audience: "all" })).status).toBe(403);
+    // Custom requirements show up in parent overview alongside updates
+    await api().patch(`/api/intramurals/${rafiki}`).set(auth(admin)).send({
+      requirements: { kit: "Navy kit", gearRules: "Shin guards & water", arrivalTime: "3:05 PM", fieldRules: "Check in at gate", notes: "Virtue teams active" },
+    }).expect(200);
+    const ov = (await api().get(`/api/players/${childId}/overview`).set(auth(parent))).body;
+    expect(ov.requirements.kit).toBe("Navy kit");
+    expect(ov.updates[0].authorTitle).toBe("Intramural Coordinator");
   });
 
   it("edits an intramural's term dates; analytics group by date and by month, with CSV", async () => {

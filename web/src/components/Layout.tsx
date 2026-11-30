@@ -11,7 +11,7 @@ import type { CSSProperties } from "react";
 import { cssPhoto, photoForPath } from "../lib/photos";
 import { PreviewBanner } from "../pages/Portal";
 
-function navFor(role: string, isSuper: boolean) {
+function mobileNavFor(role: string, isSuper: boolean) {
   if (role === "parent") {
     return [
       { to: "/", label: "Home", icon: Home },
@@ -21,11 +21,32 @@ function navFor(role: string, isSuper: boolean) {
       { to: "/account", label: "Account", icon: UserRound },
     ];
   }
+  if (isSuper) {
+    return [
+      { to: "/", label: "Home", icon: Home },
+      { to: "/field", label: "Field", icon: ClipboardCheck },
+      { to: "/schedule", label: "Schedule", icon: CalendarDays },
+      { to: "/notifications", label: "Alerts", icon: Bell },
+      { to: "/creator", label: "Creator", icon: ShieldCheck },
+    ];
+  }
   return [
     { to: "/", label: "Home", icon: Home },
     { to: "/field", label: "Field", icon: ClipboardCheck },
-    isSuper ? { to: "/creator", label: "Creator", icon: ShieldCheck } : { to: "/schedule", label: "Schedule", icon: CalendarDays },
+    { to: "/schedule", label: "Schedule", icon: CalendarDays },
     { to: "/notifications", label: "Alerts", icon: Bell },
+    { to: "/account", label: "Account", icon: UserRound },
+  ];
+}
+
+function desktopNavFor(role: string, isSuper: boolean) {
+  if (role === "parent") return mobileNavFor(role, isSuper);
+  return [
+    { to: "/", label: "Home", icon: Home },
+    { to: "/field", label: "Field", icon: ClipboardCheck },
+    { to: "/schedule", label: "Schedule", icon: CalendarDays },
+    { to: "/notifications", label: "Alerts", icon: Bell },
+    ...(isSuper ? [{ to: "/creator", label: "Creator", icon: ShieldCheck }] : []),
     { to: "/account", label: "Account", icon: UserRound },
   ];
 }
@@ -35,62 +56,74 @@ export function Layout() {
   const location = useLocation();
   const notes = useNotifications();
   const unread = (notes.data ?? []).filter?.((n: { readAt: string | null }) => !n.readAt).length ?? 0;
-  const items = navFor(me!.role, me!.isSuperAdmin);
+  const mobileItems = mobileNavFor(me!.role, me!.isSuperAdmin);
+  const desktopItems = desktopNavFor(me!.role, me!.isSuperAdmin);
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]">
+    <div className="min-h-[100dvh] w-full overflow-x-clip md:grid md:grid-cols-[240px_1fr]">
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen flex-col bg-navy p-5 text-white md:flex">
+      <aside className="sticky top-0 hidden h-[100dvh] flex-col bg-navy p-5 text-white md:flex">
         <Link to="/" className="flex items-center gap-3">
           <img src={asset("logo.jpg")} alt="" className="h-11 w-11 rounded-lg" />
           <span className="display text-[1.35rem] leading-[0.9]">Ambassadors<br />Football</span>
         </Link>
         <nav className="mt-8 grid gap-1" aria-label="Main">
-          {items.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-semibold ${isActive ? "bg-white text-navy" : "text-white/80 hover:bg-white/10"}`}>
+          {desktopItems.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-semibold ${isActive ? "bg-white text-navy" : "text-white/80 hover:bg-white/10"}`}>
               <Icon className="h-5 w-5" aria-hidden /> {label}
               {label === "Alerts" && unread > 0 && <span className="ml-auto rounded-full bg-bad px-2 text-xs text-white">{unread}</span>}
             </NavLink>
           ))}
-          {me!.isSuperAdmin && (
-            <NavLink to="/schedule" className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-semibold ${isActive ? "bg-white text-navy" : "text-white/80 hover:bg-white/10"}`}>
-              <CalendarDays className="h-5 w-5" aria-hidden /> Schedule
-            </NavLink>
-          )}
         </nav>
-        <p className="mt-auto text-xs text-white/50">Football. Faith. Future.</p>
+        <div className="mt-auto border-t border-white/15 pt-4">
+          <p className="truncate text-sm font-semibold text-white">{me!.name}</p>
+          {me!.positionTitle && <p className="truncate text-xs text-white/70">{me!.positionTitle}</p>}
+          <p className="mt-2 text-xs text-white/50">Football. Faith. Future.</p>
+        </div>
       </aside>
 
-      <div className="min-w-0">
+      <div className="min-w-0 max-w-full">
         {/* Full-page photo for this tab, behind everything, with a dark wash so cards stay easy to read. */}
         <div aria-hidden className="page-photo" style={{ "--photo": `var(--tab-photo, ${cssPhoto(photoForPath(location.pathname, me!.role))})` } as CSSProperties} />
         <PreviewBanner />
         {/* Mobile top bar */}
         <header className="sticky top-0 z-20 bg-navy text-white md:hidden" style={{ paddingTop: "env(safe-area-inset-top)" }}>
           <div className="flex h-14 items-center gap-3 px-4">
-            <img src={asset("logo.jpg")} alt="Ambassadors Football" className="h-9 w-9 rounded-md" />
-            <span className="display flex-1 text-lg">Ambassadors Football</span>
+            <Link to="/" className="flex min-w-0 flex-1 items-center gap-2.5">
+              <img src={asset("logo.jpg")} alt="Ambassadors Football" className="h-9 w-9 shrink-0 rounded-md" />
+              <span className="display truncate text-lg">Ambassadors Football</span>
+            </Link>
+            <Link
+              to="/account"
+              aria-label="Account"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            >
+              <UserRound className="h-5 w-5" aria-hidden />
+            </Link>
           </div>
           <SyncBar />
         </header>
         <div className="hidden md:block"><SyncBar /></div>
-        <main className="on-photo mx-auto min-h-[calc(100vh-56px)] max-w-3xl px-4 pb-32 pt-6 md:pb-12" style={{ "--photo": cssPhoto(photoForPath(location.pathname, me!.role)) } as CSSProperties}>
+        <main
+          className="on-photo mx-auto min-h-[calc(100dvh-56px)] w-full max-w-3xl overflow-x-clip px-3.5 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-5 md:pb-12 md:pt-6"
+          style={{ "--photo": cssPhoto(photoForPath(location.pathname, me!.role)) } as CSSProperties}
+        >
           {location.pathname === "/" && <InstallApp variant="banner" />}
           {me!.role === "parent" ? <Parent3D><Outlet /></Parent3D> : <Outlet />}
         </main>
       </div>
 
       {/* Mobile bottom navigation */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 backdrop-blur md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
         <div className="grid grid-cols-5">
-          {items.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${isActive ? "text-navy" : "text-slate"}`}>
+          {mobileItems.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${isActive ? "text-navy" : "text-slate"}`}>
               {({ isActive }) => (
                 <>
                   {isActive && <span className="absolute top-0 h-[3px] w-8 rounded-b bg-brand" aria-hidden />}
                   <Icon className="h-[22px] w-[22px]" aria-hidden />
-                  {label}
-                  {label === "Alerts" && unread > 0 && <span className="absolute right-[22%] top-1 h-2.5 w-2.5 rounded-full bg-bad" aria-label={`${unread} unread`} />}
+                  <span className="truncate">{label}</span>
+                  {label === "Alerts" && unread > 0 && <span className="absolute right-[20%] top-1.5 h-2.5 w-2.5 rounded-full bg-bad" aria-label={`${unread} unread`} />}
                 </>
               )}
             </NavLink>

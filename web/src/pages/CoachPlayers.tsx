@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, Phone, Send, ShieldAlert, UserPlus } from "lucide-react";
 import { cached, enqueue, useOffline } from "../lib/offline";
+import { useAuth } from "../lib/auth";
 import { type Intramural, type Session } from "../lib/queries";
-import { AGE_GROUPS, dateRange, dateTime12, sessionLabel, today } from "../lib/format";
+import { AGE_GROUPS, dateRange, dateTime12, formatAuthor, sessionLabel, today } from "../lib/format";
 import { Empty, ErrorNote, Modal, Notice, PendingBadge, SectionTitle, Spinner } from "../components/ui";
 
 type Status = "present" | "late" | "absent" | "excused";
@@ -18,18 +19,23 @@ interface Player {
   medicalNotes: string;
   guardianName: string;
   guardianPhone: string;
+  unpaidAlerts?: number;
 }
 
 /**
- * The coach's Players tab: their age groups at this school, one-tap
- * attendance with a live count, post-session feedback to the admins, and an
- * Emergency / Injury button on every player. Works offline: the roster and
- * the emergency numbers are saved on the phone, taps and reports sync later.
+ * The coach's Players tab: strictly filtered to their assigned intramural and
+ * age groups, live headcount per age group, one-tap attendance, post-session
+ * feedback to admins, and an Emergency / Injury button on every player.
  */
 export function CoachPlayersTab({ i, onAddPlayer }: { i: Intramural; onAddPlayer?: () => void }) {
+  const { me } = useAuth();
   const mine = i.myAgeGroups ?? [];
-  const [group, setGroup] = useState<string>(mine.length ? "mine" : "all");
-  const roster = useQuery({ queryKey: ["players", i.id], queryFn: () => cached<Player[]>(`/intramurals/${i.id}/players`) });
+  const restrictedToMine = !me?.isSuperAdmin && i.myIntramuralRole !== "coordinator" && mine.length > 0;
+  const [group, setGroup] = useState<string>(mine.length ? (mine.length === 1 ? mine[0] : "mine") : "all");
+  const roster = useQuery({
+    queryKey: ["players", i.id, restrictedToMine ? "mine" : "all"],
+    queryFn: () => cached<Player[]>(`/intramurals/${i.id}/players${restrictedToMine ? "?mine=1" : ""}`),
+  });
   const sessions = useQuery({ queryKey: ["sessions", i.id], queryFn: () => cached<Session[]>(`/intramurals/${i.id}/sessions`) });
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [emergency, setEmergency] = useState<Player | null>(null);
@@ -48,16 +54,22 @@ export function CoachPlayersTab({ i, onAddPlayer }: { i: Intramural; onAddPlayer
   if (roster.isLoading || sessions.isLoading) return <Spinner label="Loading your players…" />;
   if (roster.error) return <ErrorNote error={roster.error} onRetry={() => roster.refetch()} />;
 
+  const availableGroups = restrictedToMine ? mine : AGE_GROUPS;
   const groups = group === "mine" ? mine : group === "all" ? [] : [group];
-  const players = roster.data!.filter((p) => groups.length === 0 || groups.includes(p.category));
+  const allPlayers = roster.data!;
+  const players = allPlayers.filter((p) => groups.length === 0 || groups.includes(p.category));
   const groupLabel = group === "mine" ? mine.join(" & ") : group === "all" ? "all ages" : group;
+  const canEmergency = i.myPermissions.includes("can_manage_players_attendance") || i.myPermissions.includes("attendance.take");
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Age group">
-        {mine.length > 0 && <Chip on={group === "mine"} onClick={() => setGroup("mine")}>My groups ({mine.join(", ")})</Chip>}
-        <Chip on={group === "all"} onClick={() => setGroup("all")}>All</Chip>
-        {AGE_GROUPS.map((g) => <Chip key={g} on={group === g} onClick={() => setGroup(g)}>{g}</Chip>)}
+      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Age group">
+        {mine.length > 1 && <Chip on={group === "mine"} onClick={() => setGroup("mine")}>My groups ({mine.join(", ")})</Chip>}
+        {!restrictedToMine && <Chip on={group === "all"} onClick={() => setGroup("all")}>All ({allPlayers.length})</Chip>}
+        {availableGroups.map((g) => {
+          const count = allPlayers.filter((p) => p.category === g).length;
+          return <Chip key={g} on={group === g} onClick={() => setGroup(g)}>{g} ({count})</Chip>;
+        })}
       </div>
       {current ? (
         <div className="mb-3">
@@ -70,9 +82,9 @@ export function CoachPlayersTab({ i, onAddPlayer }: { i: Intramural; onAddPlayer
         <p className="mb-3 text-sm text-slate">No sessions to take attendance for.</p>
       )}
       {current ? (
-        <Roll session={current} players={players} groupLabel={groupLabel} onEmergency={setEmergency} onReport={() => setReporting(true)} />
+        <Roll session={current} allPlayers={allPlayers} players={players} groupLabel={groupLabel} canEmergency={canEmergency} onEmergency={setEmergency} onReport={() => setReporting(true)} />
       ) : (
-        <PlainList players={players} onEmergency={setEmergency} />
+        <PlainList players={players} canEmergency={canEmergency} onEmergency={setEmergency} />
       )}
       {onAddPlayer && <button className="btn-ghost mt-4 w-full" onClick={onAddPlayer}><UserPlus className="h-4 w-4" /> Register a player</button>}
       {emergency && <EmergencyModal player={emergency} schoolName={i.name} onClose={() => setEmergency(null)} />}
@@ -113,26 +125,42 @@ function useSessionAttendance(sessionId: number) {
   };
 }
 
-function Roll({ session, players, groupLabel, onEmergency, onReport }: {
-  session: Session; players: Player[]; groupLabel: string; onEmergency: (p: Player) => void; onReport: () => void;
+function Roll({ session, allPlayers, players, groupLabel, canEmergency, onEmergency, onReport }: {
+  session: Session; allPlayers: Player[]; players: Player[]; groupLabel: string; canEmergency: boolean; onEmergency: (p: Player) => void; onReport: () => void;
 }) {
   const a = useSessionAttendance(session.id);
   if (a.loading) return <Spinner />;
   const present = players.filter((p) => ["present", "late"].includes(a.statusOf(p.id) ?? "")).length;
+  const byAge = AGE_GROUPS.map((g) => {
+    const grp = allPlayers.filter((p) => p.category === g);
+    const att = grp.filter((p) => ["present", "late"].includes(a.statusOf(p.id) ?? "")).length;
+    return { g, total: grp.length, att };
+  }).filter((x) => x.total > 0);
   const mark = (p: Player, status: Status) => {
     if (!a.canTake) return;
     void enqueue("attendance", { sessionId: session.id, entries: [{ playerId: p.id, status, recordedAt: new Date().toISOString() }] }, `${p.firstName} ${p.lastName}: ${status}`);
   };
   return (
     <>
-      <div className="sticky top-14 z-10 -mx-4 mb-3 flex items-center justify-between gap-3 bg-page/95 px-4 py-2 backdrop-blur md:top-0">
-        <div>
-          <p className="display text-[2.4rem] text-navy" aria-live="polite">{present}<span className="text-slate"> / {players.length}</span></p>
-          <p className="text-sm font-semibold text-slate">present · {groupLabel}</p>
+      <div className="sticky top-14 z-10 -mx-3.5 mb-3 bg-page/95 px-3.5 py-2.5 backdrop-blur sm:-mx-5 sm:px-5 md:top-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="display text-[2.2rem] text-navy" aria-live="polite">{present}<span className="text-slate"> / {players.length}</span></p>
+            <p className="text-sm font-semibold text-slate">attending · {groupLabel}</p>
+          </div>
+          <button className="btn-primary" onClick={onReport}><Send className="h-4 w-4" /> Post-session feedback</button>
         </div>
-        <button className="btn-primary" onClick={onReport}><Send className="h-4 w-4" /> Post-session feedback</button>
+        {byAge.length > 1 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {byAge.map((x) => (
+              <span key={x.g} className="chip bg-white text-navy ring-1 ring-line">
+                {x.g}: <strong>{x.att}/{x.total}</strong>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
-      {!a.canTake && <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line">You can see attendance here. Ask an admin for the attendance privilege to mark players.</p>}
+      {!a.canTake && <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line">You can view players here. Ask an admin to grant the attendance & injury contact privilege.</p>}
       {players.length === 0 ? <Empty>No players in {groupLabel} yet.</Empty> : (
         <ul className="grid gap-2">
           {players.map((p) => {
@@ -149,12 +177,17 @@ function Roll({ session, players, groupLabel, onEmergency, onReport }: {
                 </button>
                 <Link to={`/players/${p.id}`} className="min-w-0 flex-1">
                   <p className="truncate text-[16px] font-bold text-navy">{p.firstName} {p.lastName}</p>
-                  <p className="text-sm text-slate">{p.category || "No age group"}{p.medicalNotes ? " · medical note" : ""}</p>
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm text-slate">
+                    <span>{p.category || "No age group"}{p.medicalNotes ? " · medical note" : ""}</span>
+                    {p.unpaidAlerts && p.unpaidAlerts > 0 ? <span className="chip bg-bad/15 text-bad">Unpaid</span> : null}
+                  </p>
                 </Link>
                 {a.isPending(p.id) && <PendingBadge />}
-                <button onClick={() => onEmergency(p)} className="btn min-h-10 shrink-0 bg-bad px-3 text-white" aria-label={`Emergency and injury info for ${p.firstName}`}>
-                  <ShieldAlert className="h-4 w-4" /><span className="hidden sm:inline">Emergency</span>
-                </button>
+                {canEmergency && (
+                  <button onClick={() => onEmergency(p)} className="btn min-h-11 shrink-0 bg-bad px-3 text-white" aria-label={`Emergency / Injury Contact for ${p.firstName}`}>
+                    <ShieldAlert className="h-4 w-4" /><span className="hidden sm:inline">Emergency / Injury</span>
+                  </button>
+                )}
               </li>
             );
           })}
@@ -164,13 +197,18 @@ function Roll({ session, players, groupLabel, onEmergency, onReport }: {
   );
 }
 
-function PlainList({ players, onEmergency }: { players: Player[]; onEmergency: (p: Player) => void }) {
+function PlainList({ players, canEmergency, onEmergency }: { players: Player[]; canEmergency: boolean; onEmergency: (p: Player) => void }) {
   return (
     <ul className="grid gap-2">
       {players.map((p) => (
         <li key={p.id} className="sheet flex items-center gap-3 p-3">
-          <Link to={`/players/${p.id}`} className="min-w-0 flex-1"><p className="font-bold text-navy">{p.firstName} {p.lastName}</p><p className="text-sm text-slate">{p.category}</p></Link>
-          <button onClick={() => onEmergency(p)} className="btn min-h-10 bg-bad px-3 text-white" aria-label={`Emergency info for ${p.firstName}`}><ShieldAlert className="h-4 w-4" /></button>
+          <Link to={`/players/${p.id}`} className="min-w-0 flex-1">
+            <p className="font-bold text-navy">{p.firstName} {p.lastName}</p>
+            <p className="text-sm text-slate">{p.category}{p.unpaidAlerts && p.unpaidAlerts > 0 ? " · Unpaid" : ""}</p>
+          </Link>
+          {canEmergency && (
+            <button onClick={() => onEmergency(p)} className="btn min-h-11 bg-bad px-3 text-white" aria-label={`Emergency / Injury Contact for ${p.firstName}`}><ShieldAlert className="h-4 w-4" /></button>
+          )}
         </li>
       ))}
     </ul>
@@ -275,7 +313,7 @@ export function ReportsTab({ i }: { i: Intramural }) {
             <p className="font-bold text-navy">{dateRange(r.sessionDate)}{r.ageGroup ? ` · ${r.ageGroup}` : ""}</p>
             <p className="display text-2xl text-navy">{r.presentCount}<span className="text-slate">/{r.rosterCount}</span></p>
           </div>
-          <p className="text-sm text-slate">{r.coach ?? "A coach"} · {dateTime12(r.createdAt)}</p>
+          <p className="text-sm text-slate">{formatAuthor(r.coach, r.coachTitle) || "A coach"} · {dateTime12(r.createdAt)}</p>
           {r.attendanceSummary && <p className="mt-2">{r.attendanceSummary}</p>}
           {r.playerProgress && <><SectionTitle>Player progress</SectionTitle><p className="-mt-1 whitespace-pre-line">{r.playerProgress}</p></>}
           {r.pitchNotes && <p className="mt-2"><span className="font-semibold">Pitch:</span> {r.pitchNotes}</p>}

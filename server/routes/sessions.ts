@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, can, me, requirePermission, requireSee, intramuralRef } from "../auth.js";
+import { HttpError, authorOf, can, me, requirePermission, requireSee, intramuralRef } from "../auth.js";
 import { one, query } from "../db.js";
 import { isDate, today, addDays, weekdayOf, WEEKDAYS, formatTime12, hhmm } from "../util.js";
 import { ensureUpcomingSessions } from "./intramurals.js";
@@ -104,12 +104,16 @@ const sessionInput = z.object({
   schedule: z.array(z.object({ time: timeString, activity: z.string().trim().min(1).max(200) })).max(40).default([]),
 });
 
-/** Add a match, tournament or extra training (matchday logistics). */
+/** Add a match, tournament, camp, clinic or extra training (matchday logistics). */
 sessionRoutes.post("/intramurals/:id/sessions", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "schedules.edit", id);
   const s = sessionInput.parse(req.body);
+  const ref = await requireSee(user, id);
+  const isEvent = s.kind === "camp" || s.kind === "clinic" || s.kind === "tournament";
+  if (!can(user, "schedules.edit", ref) && !(isEvent && can(user, "can_manage_virtues_or_events", ref))) {
+    throw new HttpError(403, 'You need the "can_edit_schedule" permission for this');
+  }
   if (s.endTime <= s.startTime) throw new HttpError(400, "The session must end after it starts");
   const defaults = await one(`SELECT default_roles AS roles FROM intramurals WHERE id = $1`, [id]);
   const row = await one(
@@ -131,6 +135,7 @@ sessionRoutes.post("/intramurals/:id/sessions", async (req, res) => {
       body: [`${formatTime12(s.startTime)} – ${formatTime12(s.endTime)}`, s.location, s.dressCode && `Kit: ${s.dressCode}`, s.travelNotes]
         .filter(Boolean).join("\n"),
       link: "/schedule",
+      ...authorOf(user, id),
     });
   }
   res.status(201).json(row);
@@ -194,6 +199,7 @@ sessionRoutes.patch("/sessions/:id", async (req, res) => {
       title: rest.cancelled ? `${WEEKDAYS[weekdayOf(s.date)]} session on ${s.date} is cancelled` : `${WEEKDAYS[weekdayOf(s.date)]} session on ${s.date} was updated`,
       body: rest.cancelled ? "" : [`${formatTime12(s.startTime)} – ${formatTime12(s.endTime)}`, s.location, s.dressCode && `Kit: ${s.dressCode}`].filter(Boolean).join("\n"),
       link: "/schedule",
+      ...authorOf(user, current.intramuralId),
     });
   }
   res.json({ ok: true });
