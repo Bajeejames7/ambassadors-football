@@ -29,10 +29,10 @@ export async function createAmbassadors(settings: Partial<Omit<Settings, "mpesa"
     await seedDemoTerm();
     await seedDemoTitles();
   }
-  // Keep the database awake between visits (free tiers sleep), and send walk-ins to Airtable.
+  // Keep the database awake between visits (Neon free tier suspends after 5 min idle), and send walk-ins to Airtable.
   setInterval(() => {
     getPool().query("SELECT 1").catch(() => {});
-  }, 10 * 60 * 1000).unref();
+  }, 4 * 60 * 1000).unref();
   setInterval(() => {
     processAirtableOutbox().catch((err) => console.error("[ambassadors airtable]", err));
   }, 60_000).unref();
