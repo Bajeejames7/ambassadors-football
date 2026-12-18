@@ -9,7 +9,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cached, enqueue, useOffline } from "../lib/offline";
 import { useIntramural, type Intramural, type TeamUpdate } from "../lib/queries";
-import { dateTime12, formatAuthor, shortDate, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
+import { dateTime12, formatAuthor, hasVirtueTeams, shortDate, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
 import { Crest, Empty, ErrorNote, Modal, NameInput, Notice, PageTitle, PendingBadge, SectionTitle, Spinner, Tabs } from "../components/ui";
 import { SessionsTab } from "./Staff";
 import { PaymentsTab, PeopleTab, SetupTab } from "./Admin";
@@ -28,15 +28,18 @@ export function IntramuralHub() {
   if (q.error) return <ErrorNote error={q.error} onRetry={() => q.refetch()} />;
   const i = q.data!;
   const p = i.myPermissions;
+  const virtueEnabled = hasVirtueTeams(i);
   const tabs: { id: Tab; label: string }[] = [
     { id: "sessions", label: i.programMode === "club" ? "Sessions & Camps" : "Sessions" },
     { id: "players", label: "Players" },
     { id: "updates", label: "Updates" },
     { id: "reports", label: "Reports" },
     { id: "mentorship", label: "Mentorship" },
-    ...(i.programMode === "school"
+    ...(virtueEnabled
       ? [{ id: "tally" as Tab, label: "4 Virtue Teams" }]
-      : [{ id: "tally" as Tab, label: "Scores & awards" }]),
+      : i.programMode === "club"
+        ? [{ id: "tally" as Tab, label: "Events & Camps" }]
+        : [{ id: "tally" as Tab, label: "Standings & Tally" }]),
     ...(p.includes("payments.manage") ? [{ id: "payments" as Tab, label: "Payments" }] : []),
     ...(p.includes("roles.assign") || p.includes("parents.approve") || p.includes("privileges.grant") ? [{ id: "people" as Tab, label: "People" }] : []),
     ...(p.includes("schedules.edit") || p.includes("airtable.manage") ? [{ id: "setup" as Tab, label: "Setup" }] : []),
@@ -65,13 +68,13 @@ function HubBody({ i, tabs, current, onTab }: { i: Intramural; tabs: { id: Tab; 
         <div className="relative min-w-0 flex-1">
           <h1 className="display truncate text-[1.9rem] sm:text-[2.1rem]">{i.name}</h1>
           <p className="text-sm text-white/80">
-            {i.programMode === "school" ? "School · 4 Virtue Teams" : "Club · events & camps"} · {WEEKDAYS[i.sessionWeekday]}s · {i.countryName}
+            {hasVirtueTeams(i) ? "School · 4 Virtue Teams" : i.programMode === "school" ? "School Programme" : "Club · events & camps"} · {WEEKDAYS[i.sessionWeekday]}s · {i.countryName}
             {i.myIntramuralRole ? ` · ${i.myIntramuralRole === "coordinator" ? "Coordinator" : "Coach"}` : ""}
             {i.myAgeGroups && i.myAgeGroups.length > 0 ? ` · ${i.myAgeGroups.join(", ")}` : ""}
           </p>
         </div>
         {canEdit && (
-          <button onClick={() => setEditing(true)} className="relative min-h-10 shrink-0 rounded-full bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
+          <button onClick={() => setEditing(true)} className="relative min-h-11 shrink-0 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
             <Pencil className="mr-1 inline h-3.5 w-3.5" aria-hidden />Edit
           </button>
         )}
@@ -177,7 +180,7 @@ function UpdatesTab({ i }: { i: Intramural }) {
                   <p className="mt-1.5 text-[16px] font-bold text-navy">{u.title}</p>
                 </div>
                 {(me?.isSuperAdmin || u.authorId === me?.id) && (
-                  <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-slate hover:bg-page hover:text-bad" aria-label="Delete update" onClick={() => remove(u.id)}>
+                  <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-page hover:text-bad" aria-label="Delete update" onClick={() => remove(u.id)}>
                     <Trash2 className="h-4 w-4" />
                   </button>
                 )}
@@ -254,7 +257,7 @@ function AddPlayer({ i, onClose, onSaved }: { i: Intramural; onClose: () => void
           </div>
           <div><label className="label" htmlFor="pc">Age group</label><select id="pc" className="field" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}><option value="">From birth year</option>{i.categories.map((c) => <option key={c}>{c}</option>)}</select></div>
         </div>
-        {i.teams.length > 0 && <div><label className="label" htmlFor="pt">Virtue team</label><select id="pt" className="field" value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}><option value="">None</option>{i.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
+        {hasVirtueTeams(i) && i.teams.length > 0 && <div><label className="label" htmlFor="pt">Virtue team</label><select id="pt" className="field" value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}><option value="">None</option>{i.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
         {me?.isSuperAdmin && (parents.data ?? []).length > 0 && (
           <div>
             <label className="label" htmlFor="pparent">Link registered parent account (optional)</label>
@@ -315,9 +318,12 @@ export function PlayerPage() {
     setMsg("Award given. The parents are told.");
     refresh();
   };
+  const virtueEnabled = hasVirtueTeams(
+    intramural.data ?? { slug: pl.intramuralSlug ?? pl.slug, hasVirtueTeams: pl.hasVirtueTeams },
+  );
   return (
     <>
-      <PageTitle banner title={`${pl.firstName} ${pl.lastName}`} sub={[pl.intramuralName, pl.category, pl.team].filter(Boolean).join(" · ")} />
+      <PageTitle banner title={`${pl.firstName} ${pl.lastName}`} sub={[pl.intramuralName, pl.category, virtueEnabled ? pl.team : ""].filter(Boolean).join(" · ")} />
       {msg && <Notice tone="good">{msg}</Notice>}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="sheet">
@@ -340,9 +346,9 @@ export function PlayerPage() {
         <p className="label mt-2">Score today (1–10)</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {Object.entries(VIRTUE_LABELS).map(([k, label]) => (
-            <label key={k} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 ring-1 ring-line">
+            <label key={k} className="flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 py-1.5 ring-1 ring-line">
               <span className="text-sm font-semibold">{label}</span>
-              <select className="rounded-md bg-page px-1 py-1 text-sm" value={scores[k] ?? ""} onChange={(e) => setScores({ ...scores, [k]: Number(e.target.value) })}>
+              <select className="min-h-11 rounded-md bg-page px-2 py-1 text-[16px]" value={scores[k] ?? ""} onChange={(e) => setScores({ ...scores, [k]: Number(e.target.value) })}>
                 <option value="">–</option>
                 {Array.from({ length: 10 }, (_, n) => <option key={n + 1}>{n + 1}</option>)}
               </select>
@@ -376,7 +382,7 @@ export function PlayerPage() {
       <SectionTitle>Weekly character award</SectionTitle>
       <form onSubmit={sendAward} className="sheet grid gap-3">
         <div className="grid grid-cols-2 gap-3">
-          <div><label className="label" htmlFor="aw">Award</label><input id="aw" className="field" placeholder="e.g. Fortitude Award" value={award.award} onChange={(e) => setAward({ ...award, award: e.target.value })} required /></div>
+          <div><label className="label" htmlFor="aw">Award</label><input id="aw" className="field" placeholder={virtueEnabled ? "e.g. Fortitude Award" : "e.g. Most Improved Player"} value={award.award} onChange={(e) => setAward({ ...award, award: e.target.value })} required /></div>
           <div><label className="label" htmlFor="av">Virtue</label><select id="av" className="field" value={award.virtue} onChange={(e) => setAward({ ...award, virtue: e.target.value })}><option value="">—</option>{Object.entries(VIRTUE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
         </div>
         <input className="field" aria-label="Reason" placeholder="Why? Parents will read this." value={award.reason} onChange={(e) => setAward({ ...award, reason: e.target.value })} />
@@ -476,10 +482,11 @@ function TallyTab({ i }: { i: Intramural }) {
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorNote error={q.error} />;
   const t = q.data;
-  const max = Math.max(1, ...t.teams.map((x: any) => x.points));
+  const virtueEnabled = hasVirtueTeams(i);
+  const max = Math.max(1, ...(t.teams ?? []).map((x: any) => x.points));
   return (
     <>
-      {t.teams.length > 0 && (
+      {virtueEnabled && t.teams.length > 0 && (
         <>
           <h2 className="condensed mb-2 text-lg text-navy">Virtue team standings</h2>
           <ul className="sheet grid gap-3">
@@ -504,7 +511,7 @@ function TallyTab({ i }: { i: Intramural }) {
           ))}
         </ul>
       )}
-      {t.sportsmanship.length > 0 && (
+      {virtueEnabled && t.sportsmanship.length > 0 && (
         <>
           <SectionTitle>Sportsmanship points</SectionTitle>
           <ul className="sheet divide-y divide-line py-1">

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.js";
-import { HttpError, audit, authorOf, can, me, requirePermission, requirePlayer } from "../auth.js";
+import { HttpError, audit, authorOf, can, coachAgeGroups, me, requirePermission, requirePlayer } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { isDate, mpesaPhone } from "../util.js";
 import { metadataValue, onMockCallback, stkPush, stkQuery, type StkCallback } from "../lib/mpesa.js";
@@ -24,9 +24,27 @@ export const paymentRoutes = Router();
 export async function applyStkResult(cb: StkCallback): Promise<"applied" | "ignored"> {
   const result = await transaction(async (c) => {
     const pay = (
-      await c.query(`SELECT id, player_id, payer_id, amount, status FROM payments WHERE checkout_request_id = $1 FOR UPDATE`, [cb.CheckoutRequestID])
+      await c.query(
+        `SELECT id, player_id, payer_id, amount, status, mpesa_receipt FROM payments WHERE checkout_request_id = $1 FOR UPDATE`,
+        [cb.CheckoutRequestID],
+      )
     ).rows[0];
-    if (!pay || pay.status !== "pending") return null;
+    if (!pay) return null;
+    // Allow a real Safaricom callback receipt to replace a temporary STK-query placeholder ("QRY-...").
+    if (pay.status === "completed") {
+      if (Number(cb.ResultCode) === 0 && typeof pay.mpesa_receipt === "string" && pay.mpesa_receipt.startsWith("QRY-")) {
+        const receipt = String(metadataValue(cb, "MpesaReceiptNumber") ?? "");
+        if (receipt && !receipt.startsWith("QRY-")) {
+          await c.query(
+            `UPDATE payments SET mpesa_receipt = $2, raw_callback = $3 WHERE id = $1`,
+            [pay.id, receipt, JSON.stringify(cb)],
+          );
+          return { ...pay, status: "receipt_updated", receipt };
+        }
+      }
+      return null;
+    }
+    if (pay.status !== "pending") return null;
     if (Number(cb.ResultCode) === 0) {
       const amount = Number(metadataValue(cb, "Amount"));
       const receipt = String(metadataValue(cb, "MpesaReceiptNumber") ?? "");
@@ -41,6 +59,17 @@ export async function applyStkResult(cb: StkCallback): Promise<"applied" | "igno
         `UPDATE payments SET status = 'completed', mpesa_receipt = $2, result_code = 0, result_desc = $3, raw_callback = $4, completed_at = now() WHERE id = $1`,
         [pay.id, receipt, cb.ResultDesc, JSON.stringify(cb)],
       );
+      // Auto-resolve open unpaid alerts when the player's balance reaches 0.
+      const bal = (
+        await c.query(
+          `SELECT coalesce((SELECT sum(amount) FROM fee_items WHERE player_id = $1), 0)
+                - coalesce((SELECT sum(amount) FROM payments WHERE player_id = $1 AND status = 'completed'), 0) AS balance`,
+          [pay.player_id],
+        )
+      ).rows[0];
+      if (Number(bal?.balance ?? 0) <= 0) {
+        await c.query(`UPDATE unpaid_alerts SET resolved_at = now() WHERE player_id = $1 AND resolved_at IS NULL`, [pay.player_id]);
+      }
       return { ...pay, status: "completed", receipt };
     }
     // 1032 = the parent cancelled; anything else = failed (wrong PIN, insufficient funds, timeout 1037…)
@@ -51,6 +80,7 @@ export async function applyStkResult(cb: StkCallback): Promise<"applied" | "igno
     return { ...pay, status };
   });
   if (!result) return "ignored";
+  if (result.status === "receipt_updated") return "applied";
   const player = await one(`SELECT first_name AS "firstName" FROM players WHERE id = $1`, [result.player_id]);
   const people = [...new Set([...(await parentsOf(result.player_id)), ...(result.payer_id ? [result.payer_id] : [])])];
   await notify(people, {
@@ -145,7 +175,9 @@ async function statement(playerId: number) {
 paymentRoutes.get("/players/:id/account", async (req, res) => {
   const user = me(req);
   const p = await requirePlayer(user, Number(req.params.id));
-  if (user.role !== "parent" && !can(user, "payments.manage", p.ref)) throw new HttpError(403, "You need the payments permission to see fees");
+  if (user.role !== "parent" && !can(user, "can_view_payment_status", p.ref) && !can(user, "payments.manage", p.ref)) {
+    throw new HttpError(403, "You need the payments permission to see fees");
+  }
   res.json(await statement(p.id));
 });
 
@@ -205,6 +237,9 @@ paymentRoutes.post("/players/:id/payments/manual", async (req, res) => {
        JOIN countries c ON c.id = i.country_id WHERE p.id = $1 RETURNING id`,
     [p.id, input.feeItemId ?? null, input.method, input.amount, user.id],
   );
+  if ((await amountDue(p.id, null)) <= 0) {
+    await query(`UPDATE unpaid_alerts SET resolved_at = now(), resolved_by = $2 WHERE player_id = $1 AND resolved_at IS NULL`, [p.id, user.id]);
+  }
   await audit(user.id, "manual_payment", { playerId: p.id, ...input });
   res.status(201).json(row);
 });
@@ -271,7 +306,15 @@ paymentRoutes.post("/payments/mpesa", async (req, res) => {
   try {
     const cfg = await paymentConfig(p.intramuralId);
     const info = await one(`SELECT p.first_name AS "firstName", i.short_code AS "shortCode" FROM players p JOIN intramurals i ON i.id = p.intramural_id WHERE p.id = $1`, [p.id]);
-    const push = await stkPush({ phone, amount, accountReference: accountReference(cfg?.accountRefFormat ?? "", { id: p.id, ...info }), description: "Ambassadors" });
+    const push = await stkPush({
+      phone,
+      amount,
+      accountReference: accountReference(cfg?.accountRefFormat ?? "", { id: p.id, ...info }),
+      description: "Ambassadors",
+      method: cfg?.method,
+      paybill: cfg?.paybill,
+      till: cfg?.till,
+    });
     await query(`UPDATE payments SET merchant_request_id = $2, checkout_request_id = $3 WHERE id = $1`, [payment.id, push.merchantRequestId, push.checkoutRequestId]);
     res.status(201).json({ paymentId: payment.id, status: "pending", amount, message: "Check your phone and enter your M-PESA PIN." });
   } catch (err) {
@@ -323,9 +366,10 @@ paymentRoutes.get("/payments/:id", async (req, res) => {
 paymentRoutes.get("/intramurals/:id/payments", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "payments.manage", id);
+  await requirePermission(user, "can_view_payment_status", id);
   await ensureTermFees([id]);
   const status = z.enum(["all", "completed", "pending", "unpaid"]).catch("all").parse(req.query.status ?? "all");
+  const scopedAgeGroups = coachAgeGroups(user, id) ?? [];
   const [balances, records, config] = await Promise.all([
     query(
       `SELECT p.id AS "playerId", p.first_name || ' ' || p.last_name AS name, p.category,
@@ -335,8 +379,11 @@ paymentRoutes.get("/intramurals/:id/payments", async (req, res) => {
               nullif(concat_ws(', ', nullif(p.guardian_phone, ''),
                 (SELECT string_agg(u.phone, ', ') FROM parent_children pc JOIN users u ON u.id = pc.parent_id
                   WHERE pc.player_id = p.id AND pc.verified_at IS NOT NULL AND u.phone IS NOT NULL AND u.phone <> coalesce(p.guardian_phone, ''))), '') AS "parentPhones"
-         FROM players p WHERE p.intramural_id = $1 AND p.active ORDER BY p.first_name`,
-      [id],
+         FROM players p
+        WHERE p.intramural_id = $1 AND p.active
+          AND (cardinality($2::text[]) = 0 OR p.category = ANY($2::text[]))
+        ORDER BY p.first_name`,
+      [id, scopedAgeGroups],
     ),
     query(
       `SELECT y.id, y.player_id AS "playerId", y.method, y.amount, y.status, y.mpesa_receipt AS receipt, y.phone,
@@ -345,8 +392,9 @@ paymentRoutes.get("/intramurals/:id/payments", async (req, res) => {
          FROM payments y JOIN players p ON p.id = y.player_id LEFT JOIN fee_items f ON f.id = y.fee_item_id
          LEFT JOIN users u ON u.id = y.payer_id
         WHERE p.intramural_id = $1 AND ($2 = 'all' OR y.status = $2)
+          AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
         ORDER BY y.created_at DESC LIMIT 300`,
-      [id, status === "unpaid" ? "none" : status],
+      [id, status === "unpaid" ? "none" : status, scopedAgeGroups],
     ),
     paymentConfig(id),
   ]);
@@ -359,8 +407,9 @@ paymentRoutes.get("/intramurals/:id/payments", async (req, res) => {
     `SELECT coalesce(sum(y.amount) FILTER (WHERE y.status = 'completed'), 0) AS collected,
             count(*) FILTER (WHERE y.status = 'completed')::int AS completed,
             count(*) FILTER (WHERE y.status = 'pending')::int AS pending
-       FROM payments y JOIN players p ON p.id = y.player_id WHERE p.intramural_id = $1`,
-    [id],
+       FROM payments y JOIN players p ON p.id = y.player_id
+      WHERE p.intramural_id = $1 AND (cardinality($2::text[]) = 0 OR p.category = ANY($2::text[]))`,
+    [id, scopedAgeGroups],
   );
   res.json({
     config,
@@ -402,6 +451,12 @@ paymentRoutes.post("/unpaid-alerts", async (req, res) => {
   );
   if (players.length !== input.playerIds.length) throw new HttpError(404, "One of those players does not exist");
   for (const p of players) await requirePermission(user, "payments.manage", p.intramuralId);
+  if (input.sessionId) {
+    const sess = await one<{ intramuralId: number }>(`SELECT intramural_id AS "intramuralId" FROM sessions WHERE id = $1`, [input.sessionId]);
+    if (!sess || players.some((p) => p.intramuralId !== sess.intramuralId)) {
+      throw new HttpError(400, "That session is not in this player's intramural");
+    }
+  }
   let created = 0;
   for (const p of players) {
     await query(
@@ -425,7 +480,9 @@ paymentRoutes.post("/unpaid-alerts", async (req, res) => {
 paymentRoutes.get("/players/:id/unpaid-alerts", async (req, res) => {
   const user = me(req);
   const p = await requirePlayer(user, Number(req.params.id));
-  if (user.role !== "parent" && !can(user, "payments.manage", p.ref)) throw new HttpError(403, "Not allowed");
+  if (user.role !== "parent" && !can(user, "can_view_payment_status", p.ref) && !can(user, "payments.manage", p.ref)) {
+    throw new HttpError(403, "Not allowed");
+  }
   res.json(
     await query(
       `SELECT a.id, a.title, a.amount, a.note, a.created_at AS "createdAt", a.resolved_at AS "resolvedAt",
@@ -442,13 +499,16 @@ paymentRoutes.get("/intramurals/:id/unpaid-alerts", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
   await requirePermission(user, "can_view_payment_status", id);
+  const scopedAgeGroups = coachAgeGroups(user, id) ?? [];
   res.json(
     await query(
       `SELECT a.id, a.player_id AS "playerId", p.first_name || ' ' || p.last_name AS "playerName", p.category,
               a.title, a.amount, a.note, a.created_at AS "createdAt"
          FROM unpaid_alerts a JOIN players p ON p.id = a.player_id
-        WHERE p.intramural_id = $1 AND a.resolved_at IS NULL ORDER BY a.created_at DESC`,
-      [id],
+        WHERE p.intramural_id = $1 AND a.resolved_at IS NULL
+          AND (cardinality($2::text[]) = 0 OR p.category = ANY($2::text[]))
+        ORDER BY a.created_at DESC`,
+      [id, scopedAgeGroups],
     ),
   );
 });

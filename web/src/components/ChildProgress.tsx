@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Award, CalendarCheck2, ClipboardList, ExternalLink, Megaphone, MessageSquareQuote, Shield, Sparkles, Smartphone, UserRound } from "lucide-react";
-import { dateTime12, formatAuthor, money, shortDate, time12, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
+import { dateTime12, formatAuthor, hasVirtueTeams, money, shortDate, time12, VIRTUE_LABELS, WEEKDAYS } from "../lib/format";
 import { MpesaModal } from "./MpesaModal";
 import { AirtableForm } from "./AirtableForm";
 
 /** Shape of GET /players/:id/overview. */
 export interface Overview {
   player: {
-    id: number; firstName: string; lastName: string; ageGroup: string; intramuralName: string; programMode: "school" | "club";
+    id: number; firstName: string; lastName: string; ageGroup: string; intramuralName: string; slug?: string; hasVirtueTeams?: boolean; programMode: "school" | "club";
     team: { id: string; name: string; color: string } | null; termStart: string | null; termEnd: string | null;
   };
   coaches: string[];
@@ -48,9 +48,10 @@ export interface Overview {
   }[];
 }
 
-/** Program, Virtue Team or camp, age group and coach. */
+/** Program, Virtue Team (Rafiki only) or camp, age group and coach. */
 export function Placement({ o }: { o: Overview }) {
   const school = o.player.programMode === "school";
+  const virtueSchool = hasVirtueTeams(o.player);
   const nextCamp = o.camps[0];
   const coachList = o.coachDetails?.length
     ? o.coachDetails.slice(0, 3).map((c) => formatAuthor(c.name, c.positionTitle)).join(", ")
@@ -60,18 +61,34 @@ export function Placement({ o }: { o: Overview }) {
   return (
     <section aria-label="Program and team" className="sheet grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
       <Fact icon={Shield} label="Program">
-        {school ? `${o.player.intramuralName} · 4 Virtue Teams` : `${o.player.intramuralName} · Club, camps & events`}
+        {virtueSchool
+          ? `${o.player.intramuralName} · 4 Virtue Teams`
+          : school
+            ? `${o.player.intramuralName} · School Programme`
+            : `${o.player.intramuralName} · Club, camps & events`}
       </Fact>
-      <Fact icon={Sparkles} label={school ? "Virtue Team" : "Next camp or event"}>
-        {school ? (
-          o.player.team ? (
+      {virtueSchool ? (
+        <Fact icon={Sparkles} label="Virtue Team">
+          {o.player.team ? (
             <span className="inline-flex items-center gap-2">
               <span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: o.player.team.color }} aria-hidden />
               {o.player.team.name}
             </span>
-          ) : "Not placed yet"
-        ) : nextCamp ? `${nextCamp.title || nextCamp.kind}, ${shortDate(nextCamp.date)}` : "None booked yet"}
-      </Fact>
+          ) : "Not placed yet"}
+        </Fact>
+      ) : !school ? (
+        <Fact icon={Sparkles} label="Next camp or event">
+          {nextCamp ? `${nextCamp.title || nextCamp.kind}, ${shortDate(nextCamp.date)}` : "None booked yet"}
+        </Fact>
+      ) : (
+        <Fact icon={Sparkles} label="Current term">
+          {o.player.termStart && o.player.termEnd
+            ? `${shortDate(o.player.termStart)} – ${shortDate(o.player.termEnd)}`
+            : nextCamp
+              ? `${nextCamp.title || nextCamp.kind}, ${shortDate(nextCamp.date)}`
+              : "Active school term"}
+        </Fact>
+      )}
       <Fact icon={CalendarCheck2} label="Age group">{o.player.ageGroup || "Not set"}</Fact>
       <Fact icon={UserRound} label={o.coaches.length > 1 ? "Coaches" : "Coach"}>{coachList}</Fact>
     </section>
@@ -196,7 +213,7 @@ export function AttendanceCard({ o }: { o: Overview }) {
             })}
           </ul>
           {a.sessions.length > 8 && (
-            <button className="mt-2 text-sm font-semibold text-brand" onClick={() => setAll(!all)}>
+            <button className="mt-2 min-h-11 px-1 text-sm font-semibold text-brand" onClick={() => setAll(!all)}>
               {all ? "Show fewer" : `Show all ${a.sessions.length} dates`}
             </button>
           )}

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import bcrypt from "bcryptjs";
 import request from "supertest";
 import { createApp } from "../server/app.js";
 import { migrate } from "../server/migrations.js";
@@ -14,9 +15,9 @@ const app = createApp();
 const api = () => request(app);
 type Who = { token: string; id: number };
 
-async function signup(body: Record<string, unknown>): Promise<Who> {
-  const res = await api().post("/api/auth/signup").send(body);
-  if (res.status !== 201) throw new Error(`${res.status} ${JSON.stringify(res.body)}`);
+async function login(identifier: string, password: string, portal?: "staff" | "parents"): Promise<Who> {
+  const res = await api().post("/api/auth/login").send({ identifier, password, ...(portal ? { portal } : {}) });
+  if (res.status !== 200) throw new Error(`login ${res.status} ${JSON.stringify(res.body)}`);
   return { token: res.body.token, id: res.body.me.id };
 }
 const auth = (w: Who) => ({ Authorization: `Bearer ${w.token}` });
@@ -25,9 +26,11 @@ let KE: number;
 let UG: number;
 let rafiki: number;
 let daniels: number;
+let icc: number;
+let rosslyn: number;
 let kampala: number;
 let creator: Who, admin: Who, coach: Who, otherCoach: Who, ugCoach: Who, parent: Who, strangerParent: Who;
-let childId: number, otherChildId: number, sessionId: number;
+let childId: number, otherChildId: number, u11ChildId: number, sessionId: number;
 
 beforeAll(async () => {
   await getPool().query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
@@ -35,20 +38,32 @@ beforeAll(async () => {
   KE = (await one(`SELECT id FROM countries WHERE code = 'KE'`)).id;
   rafiki = (await one(`SELECT id FROM intramurals WHERE slug = 'rafiki'`)).id;
   daniels = (await one(`SELECT id FROM intramurals WHERE slug = 'daniels'`)).id;
+  icc = (await one(`SELECT id FROM intramurals WHERE slug = 'icc-imara'`)).id;
+  rosslyn = (await one(`SELECT id FROM intramurals WHERE slug = 'rosslyn'`)).id;
 
-  creator = await signup({ countryId: KE, role: "coach", name: "abel creator", email: "Creator@Test.org", phone: "0700000001", password: "password1" });
+  // Bootstrap founder Super Admin account directly (public self-signup is disabled).
+  const hash = await bcrypt.hash("password1", 10);
+  await query(
+    `INSERT INTO users (email, phone, name, position_title, password_hash, role, status, country_id)
+     VALUES ('creator@test.org', '+254700000001', 'Abel Creator', 'Super Admin', $1, 'super_admin', 'active', $2)`,
+    [hash, KE],
+  );
+  creator = await login("creator@test.org", "password1", "staff");
+
   // Super admin adds Uganda and an intramural there.
   UG = (await api().post("/api/creator/countries").set(auth(creator)).send({ code: "ug", name: "Uganda", currency: "UGX", timeZone: "Africa/Kampala", phonePrefix: "+256" })).body.id;
   kampala = (await api().post("/api/creator/intramurals").set(auth(creator)).send({ countryId: UG, name: "Kampala Hope", shortCode: "KH", sessionWeekday: 4 })).body.id;
 
-  admin = await signup({ countryId: KE, role: "coach", name: "kate agosa", email: "kate@test.org", phone: "0700000002", password: "password1" });
-  coach = await signup({ countryId: KE, role: "coach", name: "john o'brien-smith", email: "john@test.org", phone: "0700000003", password: "password1" });
-  otherCoach = await signup({ countryId: KE, role: "coach", name: "mary wanjiru", email: "mary@test.org", phone: "0700000004", password: "password1" });
-  ugCoach = await signup({ countryId: UG, role: "coach", name: "peter okello", email: "peter@test.org", phone: "0772000005", password: "password1" });
+  await api().post("/api/creator/users").set(auth(creator)).send({ countryId: KE, role: "admin", name: "kate agosa", email: "kate@test.org", phone: "0700000002", password: "password1" }).expect(201);
+  await api().post("/api/creator/users").set(auth(creator)).send({ countryId: KE, role: "coach", name: "john o'brien-smith", email: "john@test.org", phone: "0700000003", password: "password1" }).expect(201);
+  await api().post("/api/creator/users").set(auth(creator)).send({ countryId: KE, role: "coach", name: "mary wanjiru", email: "mary@test.org", phone: "0700000004", password: "password1" }).expect(201);
+  await api().post("/api/creator/users").set(auth(creator)).send({ countryId: UG, role: "coach", name: "peter okello", email: "peter@test.org", phone: "0772000005", password: "password1" }).expect(201);
 
-  await api().patch(`/api/creator/users/${admin.id}`).set(auth(creator)).send({ role: "admin" }).expect(200);
-  // Role change voids old tokens: sign in again.
-  admin.token = (await api().post("/api/auth/login").send({ identifier: "kate@test.org", password: "password1" })).body.token;
+  admin = await login("kate@test.org", "password1", "staff");
+  coach = await login("john@test.org", "password1", "staff");
+  otherCoach = await login("mary@test.org", "password1", "staff");
+  ugCoach = await login("peter@test.org", "password1", "staff");
+
   await api().put(`/api/creator/users/${admin.id}/intramurals`).set(auth(creator)).send({ intramuralIds: [rafiki] }).expect(200);
   await api().put(`/api/creator/users/${coach.id}/intramurals`).set(auth(creator)).send({ intramuralIds: [rafiki] }).expect(200);
   await api().put(`/api/creator/users/${otherCoach.id}/intramurals`).set(auth(creator)).send({ intramuralIds: [daniels] }).expect(200);
@@ -58,9 +73,22 @@ beforeAll(async () => {
     .send({ firstName: "amani", lastName: "otieno", category: "U9", guardianEmail: "Parent@Test.org", guardianPhone: "0711 111 111" })).body.id;
   otherChildId = (await api().post(`/api/intramurals/${rafiki}/players`).set(auth(admin))
     .send({ firstName: "baraka", lastName: "kip", category: "U9", guardianEmail: "someone@else.org" })).body.id;
+  u11ChildId = (await api().post(`/api/intramurals/${rafiki}/players`).set(auth(admin))
+    .send({ firstName: "imani", lastName: "mwangi", category: "U11", guardianEmail: "imani@else.org" })).body.id;
 
-  parent = await signup({ countryId: KE, role: "parent", name: "grace otieno", email: "parent@test.org", phone: "+254711111111", password: "password1" });
-  strangerParent = await signup({ countryId: KE, role: "parent", name: "eve", email: "eve@test.org", phone: "0722999999", password: "password1" });
+  // Create a pending parent with an unverified link to test parent approval flow.
+  const pendingParent = await one<{ id: number }>(
+    `INSERT INTO users (email, phone, name, password_hash, role, status, country_id)
+     VALUES ('parent@test.org', '+254711111111', 'Grace Otieno', $1, 'parent', 'pending', $2) RETURNING id`,
+    [hash, KE],
+  );
+  await query(`INSERT INTO parent_children (parent_id, player_id) VALUES ($1, $2)`, [pendingParent.id, childId]);
+  parent = await login("parent@test.org", "password1", "parents");
+
+  await api().post("/api/creator/parents").set(auth(admin)).send({
+    countryId: KE, name: "eve", email: "eve@test.org", phone: "0722999999", password: "password1",
+  }).expect(201);
+  strangerParent = await login("eve@test.org", "password1", "parents");
 
   const sessions = (await api().get(`/api/intramurals/${rafiki}/sessions`).set(auth(admin))).body;
   sessionId = sessions[0].id;
@@ -87,12 +115,20 @@ describe("helpers", () => {
 });
 
 describe("accounts", () => {
+  it("disables public self-signup with 403", async () => {
+    const res = await api().post("/api/auth/signup").send({
+      countryId: KE, role: "coach", name: "public user", email: "public@test.org", phone: "0799888777", password: "password1",
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/Self-registration is disabled/i);
+  });
+
   it("stores names title-cased and prevents duplicate profiles by email and phone", async () => {
     const me = (await api().get("/api/me").set(auth(coach))).body;
     expect(me.name).toBe("John O'Brien-Smith");
-    const dupEmail = await api().post("/api/auth/signup").send({ countryId: KE, role: "coach", name: "x y", email: "JOHN@test.org", phone: "0799999999", password: "password1" });
+    const dupEmail = await api().post("/api/creator/users").set(auth(creator)).send({ countryId: KE, role: "coach", name: "x y", email: "JOHN@test.org", phone: "0799999999", password: "password1" });
     expect(dupEmail.status).toBe(409);
-    const dupPhone = await api().post("/api/auth/signup").send({ countryId: KE, role: "coach", name: "x y", email: "new@test.org", phone: "+254 700 000 003", password: "password1" });
+    const dupPhone = await api().post("/api/creator/users").set(auth(creator)).send({ countryId: KE, role: "coach", name: "x y", email: "new@test.org", phone: "+254 700 000 003", password: "password1" });
     expect(dupPhone.status).toBe(409);
     expect(dupPhone.body.error).toMatch(/phone/);
   });
@@ -222,13 +258,14 @@ describe("parents", () => {
   });
 
   it("can delete their account", async () => {
-    const temp = await signup({ countryId: KE, role: "parent", name: "temp parent", email: "temp@test.org", phone: "0733000000", password: "password1" });
+    await api().post("/api/creator/parents").set(auth(admin)).send({ countryId: KE, name: "temp parent", email: "temp@test.org", phone: "0733000000", password: "password1" }).expect(201);
+    const temp = await login("temp@test.org", "password1", "parents");
     expect((await api().delete("/api/me").set(auth(temp)).send({ password: "wrong" })).status).toBe(400);
     await api().delete("/api/me").set(auth(temp)).send({ password: "password1" }).expect(200);
     expect((await api().get("/api/me").set(auth(temp))).status).toBe(401);
     expect(await one(`SELECT id FROM users WHERE email = 'temp@test.org'`)).toBeUndefined();
     // The email can be used again.
-    await signup({ countryId: KE, role: "parent", name: "temp parent", email: "temp@test.org", phone: "0733000000", password: "password1" });
+    await api().post("/api/creator/parents").set(auth(admin)).send({ countryId: KE, name: "temp parent", email: "temp@test.org", phone: "0733000000", password: "password1" }).expect(201);
   });
 });
 
@@ -592,5 +629,177 @@ describe("super admin metrics", () => {
     expect(ke.collected).toBeGreaterThan(0);
     expect(m.find((c: { code: string }) => c.code === "UG").intramurals).toBe(1);
     void query;
+  });
+});
+
+describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Daraja", () => {
+  it("enforces Rafiki-only Virtue Teams across schools and clubs", async () => {
+    const list = (await api().get("/api/intramurals").set(auth(creator))).body;
+    const rafikiRow = list.find((i: { id: number }) => i.id === rafiki);
+    const danielsRow = list.find((i: { id: number }) => i.id === daniels);
+    const iccRow = list.find((i: { id: number }) => i.id === icc);
+    const rosslynRow = list.find((i: { id: number }) => i.id === rosslyn);
+
+    expect(rafikiRow.hasVirtueTeams).toBe(true);
+    expect(rafikiRow.teams).toHaveLength(4);
+
+    for (const other of [danielsRow, iccRow, rosslynRow]) {
+      expect(other.hasVirtueTeams).toBe(false);
+      expect(other.teams).toEqual([]);
+      const badTally = await api()
+        .post(`/api/intramurals/${other.id}/tally`)
+        .set(auth(creator))
+        .send({ kind: "virtue_points", team: "fortitude", points: 5 });
+      expect(badTally.status).toBe(400);
+    }
+    expect(danielsRow.programMode).toBe("school");
+    expect(rosslynRow.programMode).toBe("club");
+
+    // Non-Rafiki player registration strips any virtue team value.
+    const dPlayer = await api()
+      .post(`/api/intramurals/${daniels}/players`)
+      .set(auth(creator))
+      .send({ firstName: "Daniel", lastName: "Otieno", category: "U9", team: "wisdom" })
+      .expect(201);
+    const ov = (await api().get(`/api/players/${dPlayer.body.id}/overview`).set(auth(creator))).body;
+    expect(ov.player.hasVirtueTeams).toBe(false);
+    expect(ov.player.team).toBeNull();
+  });
+
+  it("enforces strict single-school read-only isolation for headmasters", async () => {
+    const createdRafiki = await api()
+      .post("/api/creator/users")
+      .set(auth(creator))
+      .send({
+        name: "Dr. Grace Wanjiku",
+        positionTitle: "Headmaster — Rafiki Classical",
+        email: "hm.rafiki@test.org",
+        role: "headmaster",
+        countryId: KE,
+        headmasterIntramuralId: rafiki,
+        password: "Headmaster123!",
+      })
+      .expect(201);
+    const createdDaniels = await api()
+      .post("/api/creator/users")
+      .set(auth(creator))
+      .send({
+        name: "Mr. Peter Ochieng",
+        positionTitle: "Headmaster — The Daniels Schools",
+        email: "hm.daniels@test.org",
+        role: "headmaster",
+        countryId: KE,
+        headmasterIntramuralId: daniels,
+        password: "Headmaster123!",
+      })
+      .expect(201);
+    expect(createdRafiki.body.id).toBeGreaterThan(0);
+    expect(createdDaniels.body.id).toBeGreaterThan(0);
+
+    // Rejected on parent portal, allowed on staff portal.
+    expect((await api().post("/api/auth/login").send({ identifier: "hm.rafiki@test.org", password: "Headmaster123!", portal: "parents" })).status).toBe(403);
+    const hmRafiki = await login("hm.rafiki@test.org", "Headmaster123!", "staff");
+    const hmDaniels = await login("hm.daniels@test.org", "Headmaster123!", "staff");
+
+    // Headmaster overview strictly scoped to bound school; virtueStandings only on Rafiki.
+    const rOv = (await api().get("/api/headmaster/overview").set(auth(hmRafiki)).expect(200)).body;
+    expect(rOv.intramural.id).toBe(rafiki);
+    expect(rOv.intramural.hasVirtueTeams).toBe(true);
+    expect(Array.isArray(rOv.virtueStandings)).toBe(true);
+    expect(rOv.virtueStandings).toHaveLength(4);
+
+    const dOv = (await api().get("/api/headmaster/overview").set(auth(hmDaniels)).expect(200)).body;
+    expect(dOv.intramural.id).toBe(daniels);
+    expect(dOv.intramural.hasVirtueTeams).toBe(false);
+    expect(dOv.virtueStandings).toBeNull();
+
+    // Non-headmasters cannot access /api/headmaster/overview.
+    expect((await api().get("/api/headmaster/overview").set(auth(coach))).status).toBe(403);
+    expect((await api().get("/api/headmaster/overview").set(auth(parent))).status).toBe(403);
+
+    // Headmaster cannot see other schools or perform any write action.
+    expect((await api().get(`/api/intramurals/${daniels}`).set(auth(hmRafiki))).status).toBe(403);
+    expect((await api().get(`/api/intramurals/${rafiki}`).set(auth(hmDaniels))).status).toBe(403);
+    expect((await api().get("/api/parent/programs").set(auth(hmRafiki))).status).toBe(403);
+    expect((await api().post(`/api/intramurals/${rafiki}/players`).set(auth(hmRafiki)).send({ firstName: "Nope" })).status).toBe(403);
+    expect((await api().put(`/api/sessions/${sessionId}/attendance`).set(auth(hmRafiki)).send({ entries: [{ playerId: childId, status: "present" }] })).status).toBe(403);
+    expect((await api().post(`/api/intramurals/${rafiki}/updates`).set(auth(hmRafiki)).send({ title: "Hi", body: "Blocked" })).status).toBe(403);
+    expect((await api().patch(`/api/intramurals/${rafiki}`).set(auth(hmRafiki)).send({ location: "Hacked" })).status).toBe(403);
+
+    // Read-only session access for own school returns canEdit: false, canAssignRoles: false.
+    const hmSession = (await api().get(`/api/sessions/${sessionId}`).set(auth(hmRafiki)).expect(200)).body;
+    expect(hmSession.canEdit).toBe(false);
+    expect(hmSession.canAssignRoles).toBe(false);
+  });
+
+  it("enforces strict coach age-group isolation on reads and writes", async () => {
+    await api()
+      .put(`/api/creator/users/${coach.id}/assignments`)
+      .set(auth(creator))
+      .send({
+        assignments: [
+          {
+            intramuralId: rafiki,
+            intramuralRole: "coach",
+            ageGroups: ["U9"],
+            privileges: ["can_manage_players_attendance"],
+          },
+        ],
+      })
+      .expect(200);
+
+    // Roster GET (without ?mine=1) strictly returns only U9 players.
+    const roster = (await api().get(`/api/intramurals/${rafiki}/players`).set(auth(coach)).expect(200)).body;
+    expect(roster.length).toBeGreaterThan(0);
+    expect(roster.every((p: { category: string }) => p.category === "U9")).toBe(true);
+    expect(roster.some((p: { id: number }) => p.id === u11ChildId)).toBe(false);
+
+    // Coach can read/write U9 player, gets 403 on U11 player.
+    expect((await api().get(`/api/players/${childId}/progress`).set(auth(coach))).status).toBe(200);
+    expect((await api().get(`/api/players/${u11ChildId}/progress`).set(auth(coach))).status).toBe(403);
+    expect((await api().patch(`/api/players/${u11ChildId}`).set(auth(coach)).send({ medicalNotes: "x" })).status).toBe(403);
+    expect((await api().put(`/api/sessions/${sessionId}/attendance`).set(auth(coach)).send({ entries: [{ playerId: u11ChildId, status: "present" }] })).status).toBe(403);
+    expect((await api().post(`/api/intramurals/${rafiki}/players`).set(auth(coach)).send({ firstName: "Wrong", lastName: "Group", category: "U11" })).status).toBe(403);
+    expect((await api().get(`/api/players/${u11ChildId}/emergency`).set(auth(coach))).status).toBe(403);
+    expect((await api().get(`/api/players/${childId}/emergency`).set(auth(coach))).status).toBe(200);
+  });
+
+  it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
+    expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
+    expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);
+
+    const before = (await api().get("/api/control/daraja").set(auth(admin)).expect(200)).body;
+    expect(before.mode).toBe("mock");
+
+    const updated = (
+      await api()
+        .put("/api/control/daraja")
+        .set(auth(admin))
+        .send({
+          mode: "sandbox",
+          shortcode: "174379",
+          consumerKey: "test-key",
+          consumerSecret: "test-secret",
+          passkey: "test-passkey",
+          callbackBaseUrl: "https://example.com",
+        })
+        .expect(200)
+    ).body;
+    expect(updated.mode).toBe("sandbox");
+    expect(updated.shortcode).toBe("174379");
+    expect(updated.hasConsumerKey).toBe(true);
+    expect(updated.hasConsumerSecret).toBe(true);
+    expect(updated.hasPasskey).toBe(true);
+    expect(updated.callbackUrl).toMatch(/^https:\/\/example\.com\/api\/mpesa\/callback\//);
+
+    // Restore mock mode cleanly.
+    const restored = (
+      await api()
+        .put("/api/control/daraja")
+        .set(auth(creator))
+        .send({ mode: "mock", shortcode: "174379", callbackBaseUrl: "" })
+        .expect(200)
+    ).body;
+    expect(restored.mode).toBe("mock");
   });
 });

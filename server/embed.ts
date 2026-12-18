@@ -4,8 +4,9 @@ import { createApp } from "./app.js";
 import { configure, type Settings } from "./config.js";
 import { getPool } from "./db.js";
 import { migrate } from "./migrations.js";
-import { seedDemo, seedDemoExtras, seedDemoTerm, seedDemoTitles } from "./demo.js";
+import { seedDemo, seedDemoExtras, seedDemoHeadmasters, seedDemoTerm, seedDemoTitles } from "./demo.js";
 import { processAirtableOutbox } from "./lib/airtable.js";
+import { loadDarajaFromDb } from "./lib/mpesa.js";
 
 /**
  * Run Ambassadors Football inside another Express server (the Rafiki Games one
@@ -23,11 +24,13 @@ export async function createAmbassadors(settings: Partial<Omit<Settings, "mpesa"
   if (!settings.databaseUrl) throw new Error("ambassadors: databaseUrl is required");
   configure(settings);
   await migrate();
+  await loadDarajaFromDb();
   if (settings.demo) {
     await seedDemo();
     await seedDemoExtras();
     await seedDemoTerm();
     await seedDemoTitles();
+    await seedDemoHeadmasters();
   }
   // Keep the database awake between visits (Neon free tier suspends after 5 min idle), and send walk-ins to Airtable.
   setInterval(() => {

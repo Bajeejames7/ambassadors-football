@@ -45,6 +45,7 @@ creatorRoutes.get("/creator/users", async (req, res) => {
   const countryId = req.query.countryId ? Number(req.query.countryId) : null;
   const users = await query(
     `SELECT u.id, u.email, u.phone, u.name, u.position_title AS "positionTitle", u.role, u.status, u.country_id AS "countryId", c.name AS country, u.created_at AS "createdAt",
+            u.headmaster_intramural_id AS "headmasterIntramuralId", hm.name AS "headmasterIntramuralName",
             coalesce((SELECT array_agg(intramural_id ORDER BY intramural_id) FROM user_intramurals WHERE user_id = u.id), '{}') AS intramurals,
             coalesce((SELECT json_agg(json_build_object(
                           'intramuralId', ui.intramural_id,
@@ -62,10 +63,12 @@ creatorRoutes.get("/creator/users", async (req, res) => {
             coalesce((SELECT json_agg(json_build_object('permission', permission, 'intramuralId', intramural_id, 'expiresAt', expires_at))
                         FROM user_permissions WHERE user_id = u.id AND (expires_at IS NULL OR expires_at > now())), '[]') AS grants,
             coalesce((SELECT array_agg(player_id) FROM parent_children WHERE parent_id = u.id AND verified_at IS NOT NULL), '{}') AS children
-       FROM users u LEFT JOIN countries c ON c.id = u.country_id
+       FROM users u
+       LEFT JOIN countries c ON c.id = u.country_id
+       LEFT JOIN intramurals hm ON hm.id = u.headmaster_intramural_id
       WHERE ($1::int IS NULL OR u.country_id = $1)
         AND ($2::text IS NULL OR ($2 = 'parents') = (u.role = 'parent'))
-      ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 WHEN 'coach' THEN 2 ELSE 3 END, u.name`,
+      ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 WHEN 'coach' THEN 2 WHEN 'headmaster' THEN 3 ELSE 4 END, u.name`,
     [countryId, req.query.kind === "staff" || req.query.kind === "parents" ? String(req.query.kind) : null, [...INTRAMURAL_PRIVILEGES]],
   );
   res.json(users.map((u) => ({ ...u, isCreator: isCreatorEmail(u.email) })));
@@ -83,8 +86,9 @@ const createInput = z.object({
   positionTitle: z.string().trim().max(80).default(""),
   email: z.email(),
   phone: z.string().trim().max(30).default(""),
-  role: z.enum(["super_admin", "admin", "coach", "parent"]),
+  role: z.enum(["super_admin", "admin", "coach", "headmaster", "parent"]),
   countryId: z.number().int(),
+  headmasterIntramuralId: z.number().int().nullable().optional(),
   /** Optional temporary password chosen by the admin (else one is generated). */
   password: z.string().min(8, "Temporary passwords need at least 8 characters").max(100).optional(),
   assignments: z.array(assignmentItemInput).max(200).optional(),
@@ -97,6 +101,15 @@ creatorRoutes.post("/creator/users", async (req, res) => {
   guardAdminAccounts(actor, [input.role]);
   const country = await one(`SELECT phone_prefix AS prefix FROM countries WHERE id = $1`, [input.countryId]);
   if (!country) throw new HttpError(400, "Choose a country");
+  let headmasterIntramuralId: number | null = null;
+  if (input.role === "headmaster") {
+    if (input.headmasterIntramuralId == null) {
+      throw new HttpError(400, "Select a school for this headmaster account");
+    }
+    const school = await one(`SELECT id FROM intramurals WHERE id = $1 AND NOT archived`, [input.headmasterIntramuralId]);
+    if (!school) throw new HttpError(400, "Selected school does not exist");
+    headmasterIntramuralId = school.id;
+  }
   const phone = input.phone ? normalizePhone(input.phone, country.prefix) : null;
   if (input.phone && !phone) throw new HttpError(400, "That phone number does not look right");
   const temporary = input.password ?? randomBytes(6).toString("base64url");
@@ -104,12 +117,19 @@ creatorRoutes.post("/creator/users", async (req, res) => {
     const created = (
       await c
         .query(
-          `INSERT INTO users (email, phone, name, position_title, password_hash, role, status, country_id, must_change_password)
-           VALUES ($1,$2,$3,$4,$5,$6,'active',$7,true) RETURNING id`,
-          [normalizeEmail(input.email), phone, titleCaseName(input.name), input.positionTitle, await bcrypt.hash(temporary, 10), input.role, input.countryId],
+          `INSERT INTO users (email, phone, name, position_title, password_hash, role, status, country_id, headmaster_intramural_id, must_change_password)
+           VALUES ($1,$2,$3,$4,$5,$6,'active',$7,$8,true) RETURNING id`,
+          [normalizeEmail(input.email), phone, titleCaseName(input.name), input.positionTitle, await bcrypt.hash(temporary, 10), input.role, input.countryId, headmasterIntramuralId],
         )
         .catch((err) => {
-          if (err.code === "23505") throw new HttpError(409, "An account with this email or phone already exists");
+          if (err.code === "23505") {
+            throw new HttpError(
+              409,
+              err.constraint === "users_phone_uq"
+                ? "An account with this phone number already exists"
+                : "An account with this email already exists",
+            );
+          }
           throw err;
         })
     ).rows[0];
@@ -119,7 +139,7 @@ creatorRoutes.post("/creator/users", async (req, res) => {
         [created.id, [...ADMIN_PERMISSIONS], actor.id],
       );
     }
-    if (input.assignments?.length) {
+    if (input.role !== "headmaster" && input.assignments?.length) {
       for (const a of input.assignments) {
         await c.query(
           `INSERT INTO user_intramurals (user_id, intramural_id, intramural_role, age_groups) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
@@ -135,16 +155,17 @@ creatorRoutes.post("/creator/users", async (req, res) => {
     }
     return created;
   });
-  await audit(actor.id, "user_created", { userId: row.id, role: input.role, positionTitle: input.positionTitle });
+  await audit(actor.id, "user_created", { userId: row.id, role: input.role, positionTitle: input.positionTitle, headmasterIntramuralId });
   res.status(201).json({ id: row.id, temporaryPassword: temporary });
 });
 
 const updateInput = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   positionTitle: z.string().trim().max(80).optional(),
-  role: z.enum(["super_admin", "admin", "coach", "parent"]).optional(),
+  role: z.enum(["super_admin", "admin", "coach", "headmaster", "parent"]).optional(),
   status: z.enum(["pending", "active", "suspended"]).optional(),
   countryId: z.number().int().optional(),
+  headmasterIntramuralId: z.number().int().nullable().optional(),
 });
 
 /** Promote / demote, update position title, suspend, or move someone to another country. */
@@ -152,11 +173,28 @@ creatorRoutes.patch("/creator/users/:id", async (req, res) => {
   const actor = me(req);
   const id = Number(req.params.id);
   const input = updateInput.parse(req.body);
-  const target = await one(`SELECT id, email, role FROM users WHERE id = $1`, [id]);
+  const target = await one<{ id: number; email: string; role: string; headmasterIntramuralId: number | null }>(
+    `SELECT id, email, role, headmaster_intramural_id AS "headmasterIntramuralId" FROM users WHERE id = $1`,
+    [id],
+  );
   if (!target) throw new HttpError(404, "That person does not exist");
   guardAdminAccounts(actor, [target.role, input.role]);
   if (isCreatorEmail(target.email) && (input.role || input.status)) throw new HttpError(400, "The creator's role is set by CREATOR_EMAIL and cannot be changed here");
   if (id === actor.id && input.role && input.role !== target.role) throw new HttpError(400, "Ask another Admin to change your own role");
+
+  const nextRole = input.role ?? target.role;
+  let nextHeadmasterIntramuralId: number | null = null;
+  if (nextRole === "headmaster") {
+    const candidate = input.headmasterIntramuralId !== undefined ? input.headmasterIntramuralId : target.headmasterIntramuralId;
+    if (candidate == null) throw new HttpError(400, "Select a school for this headmaster account");
+    const school = await one(`SELECT id FROM intramurals WHERE id = $1 AND NOT archived`, [candidate]);
+    if (!school) throw new HttpError(400, "Selected school does not exist");
+    nextHeadmasterIntramuralId = school.id;
+  }
+  const roleOrSchoolChanged =
+    (input.role !== undefined && input.role !== target.role) ||
+    nextHeadmasterIntramuralId !== target.headmasterIntramuralId;
+
   await transaction(async (c) => {
     await c.query(
       `UPDATE users SET
@@ -165,10 +203,25 @@ creatorRoutes.patch("/creator/users/:id", async (req, res) => {
               role = coalesce($4, role),
               status = coalesce($5, status),
               country_id = coalesce($6, country_id),
-              token_version = CASE WHEN $4 IS DISTINCT FROM NULL AND $4 <> role THEN token_version + 1 ELSE token_version END
+              headmaster_intramural_id = $7,
+              token_version = CASE WHEN $8 THEN token_version + 1 ELSE token_version END
         WHERE id = $1`,
-      [id, input.name ? titleCaseName(input.name) : null, input.positionTitle ?? null, input.role ?? null, input.status ?? null, input.countryId ?? null],
+      [
+        id,
+        input.name ? titleCaseName(input.name) : null,
+        input.positionTitle ?? null,
+        input.role ?? null,
+        input.status ?? null,
+        input.countryId ?? null,
+        nextHeadmasterIntramuralId,
+        roleOrSchoolChanged,
+      ],
     );
+    // Headmasters are strictly bound to their single school via headmaster_intramural_id.
+    if (nextRole === "headmaster") {
+      await c.query(`DELETE FROM user_intramurals WHERE user_id = $1`, [id]);
+      await c.query(`DELETE FROM user_permissions WHERE user_id = $1`, [id]);
+    }
     // A brand-new admin starts with every admin permission ticked; untick as needed.
     if (input.role === "admin" && target.role !== "admin") {
       await c.query(
@@ -182,7 +235,7 @@ creatorRoutes.patch("/creator/users/:id", async (req, res) => {
       await c.query(`DELETE FROM user_permissions WHERE user_id = $1 AND permission <> $2`, [id, COUNTRY_OVERRIDE]);
     }
   });
-  await audit(actor.id, "user_updated", { userId: id, ...input });
+  await audit(actor.id, "user_updated", { userId: id, ...input, headmasterIntramuralId: nextHeadmasterIntramuralId });
   if (input.role && input.role !== target.role) {
     await notify([id], {
       kind: "privileges",
@@ -206,7 +259,9 @@ creatorRoutes.put("/creator/users/:id/permissions", async (req, res) => {
   const target = await one(`SELECT role FROM users WHERE id = $1`, [id]);
   if (!target) throw new HttpError(404, "That person does not exist");
   guardAdminAccounts(actor, [target.role]);
-  if (target.role === "parent") throw new HttpError(400, "Parents cannot hold staff permissions");
+  if (target.role === "parent" || target.role === "headmaster") {
+    throw new HttpError(400, "Parents and headmasters cannot hold staff permissions");
+  }
   await transaction(async (c) => {
     await c.query(`DELETE FROM user_permissions WHERE user_id = $1 AND intramural_id IS NULL`, [id]);
     if (permissions.length) {
@@ -220,15 +275,23 @@ creatorRoutes.put("/creator/users/:id/permissions", async (req, res) => {
   res.json({ ok: true });
 });
 
-/** Assign someone to intramurals (any country: the Super Admin decides). */
+/** Assign someone to intramurals (preserves existing intramural_role and age_groups). */
 creatorRoutes.put("/creator/users/:id/intramurals", async (req, res) => {
   const actor = me(req);
   const id = Number(req.params.id);
   const { intramuralIds } = z.object({ intramuralIds: z.array(z.number().int()).max(200) }).parse(req.body);
+  const target = await one(`SELECT role FROM users WHERE id = $1`, [id]);
+  if (!target) throw new HttpError(404, "That person does not exist");
+  if (target.role === "headmaster") {
+    throw new HttpError(400, "Headmasters are bound to one school via headmasterIntramuralId");
+  }
   await transaction(async (c) => {
-    await c.query(`DELETE FROM user_intramurals WHERE user_id = $1`, [id]);
+    await c.query(`DELETE FROM user_intramurals WHERE user_id = $1 AND NOT (intramural_id = ANY($2::int[]))`, [id, intramuralIds]);
     if (intramuralIds.length) {
-      await c.query(`INSERT INTO user_intramurals (user_id, intramural_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`, [id, intramuralIds]);
+      await c.query(
+        `INSERT INTO user_intramurals (user_id, intramural_id) SELECT $1, unnest($2::int[]) ON CONFLICT (user_id, intramural_id) DO NOTHING`,
+        [id, intramuralIds],
+      );
     }
   });
   await audit(actor.id, "intramurals_set", { userId: id, intramuralIds });
@@ -387,6 +450,7 @@ creatorRoutes.put("/creator/users/:id/assignments", async (req, res) => {
   if (!target) throw new HttpError(404, "That person does not exist");
   guardAdminAccounts(actor, [target.role]);
   if (target.role === "parent") throw new HttpError(400, "Parents are linked through the Parents tab");
+  if (target.role === "headmaster") throw new HttpError(400, "Headmasters are bound to one school via headmasterIntramuralId");
   await transaction(async (c) => {
     await c.query(`DELETE FROM user_intramurals WHERE user_id = $1`, [id]);
     for (const a of assignments) {

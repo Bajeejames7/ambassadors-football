@@ -61,6 +61,12 @@ export function money(amount: number, currency = "KES"): string {
   return `${currency} ${Number(amount).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
 }
 
+export function hasVirtueTeams(x?: { hasVirtueTeams?: boolean | null; slug?: string | null } | null): boolean {
+  if (!x) return false;
+  if (typeof x.hasVirtueTeams === "boolean") return x.hasVirtueTeams;
+  return x.slug === "rafiki";
+}
+
 export const VIRTUE_LABELS: Record<string, string> = {
   temperance: "Temperance", wisdom: "Wisdom", fortitude: "Fortitude", justice: "Justice", teamwork: "Teamwork", discipline: "Discipline",
 };
@@ -70,9 +76,19 @@ export const INTRAMURAL_PRIVILEGE_META = [
   { key: "can_assign_coach_roles", label: "Assign coach roles", desc: "Assign session duties" },
   { key: "can_manage_players_attendance", label: "Players, attendance & injury contacts", desc: "Take age-group attendance & view injury contacts" },
   { key: "can_post_updates", label: "Post updates & alerts", desc: "Post announcements to coaches or parents" },
-  { key: "can_manage_virtues_or_events", label: "Manage Virtue Teams / Camps", desc: "Manage Rafiki's 4 Virtue Teams or club camp events" },
+  { key: "can_manage_virtues_or_events", label: "Manage Virtue Teams / Events & Camps", desc: "Manage Rafiki's 4 Virtue Teams or club events & camps" },
   { key: "can_view_payment_status", label: "View payment status", desc: "View unpaid session flags" },
 ] as const;
+
+export function privilegeMetaFor(intramural?: { hasVirtueTeams?: boolean | null; slug?: string | null } | null) {
+  const virtue = hasVirtueTeams(intramural);
+  return INTRAMURAL_PRIVILEGE_META.map((p) => {
+    if (p.key !== "can_manage_virtues_or_events") return p;
+    return virtue
+      ? { ...p, label: "Manage 4 Virtue Teams", desc: "Manage Rafiki Classical's 4 Virtue Teams (Fortitude, Wisdom, Temperance, Justice)" }
+      : { ...p, label: "Manage Events & Camps", desc: "Manage special events, clinics, and camps" };
+  });
+}
 
 export const PERMISSION_LABELS: Record<string, string> = {
   "schedules.edit": "Can edit schedules and Setup",

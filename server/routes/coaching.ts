@@ -51,13 +51,19 @@ coachingRoutes.get("/intramurals/:id/tally", async (req, res) => {
   requireStaff(user); // club-wide standings and player names are not for parents
   const id = Number(req.params.id);
   await requireSee(user, id);
-  const intramural = await one(`SELECT CASE WHEN program_mode = 'school' THEN teams ELSE '[]'::jsonb END AS teams FROM intramurals WHERE id = $1`, [id]);
+  const intramural = await one<{ hasVirtueTeams: boolean; teams: { id: string; name: string; color: string }[] }>(
+    `SELECT has_virtue_teams AS "hasVirtueTeams", teams FROM intramurals WHERE id = $1`,
+    [id],
+  );
+  const hasVirtueTeams = Boolean(intramural?.hasVirtueTeams);
   const since = isDate(String(req.query.since ?? "")) ? String(req.query.since) : `${today().slice(0, 4)}-01-01`;
   const [standings, sportsmanship, matches, awards] = await Promise.all([
-    query(
-      `SELECT team, sum(points) AS points FROM tally_events WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $2 GROUP BY team`,
-      [id, since],
-    ),
+    hasVirtueTeams
+      ? query(
+          `SELECT team, sum(points) AS points FROM tally_events WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $2 GROUP BY team`,
+          [id, since],
+        )
+      : Promise.resolve([]),
     query(
       `SELECT team, sum(points) AS points FROM tally_events WHERE intramural_id = $1 AND kind = 'sportsmanship' AND created_at >= $2 GROUP BY team ORDER BY 2 DESC`,
       [id, since],
@@ -78,9 +84,11 @@ coachingRoutes.get("/intramurals/:id/tally", async (req, res) => {
     ),
   ]);
   const points = new Map(standings.map((s) => [s.team, s.points]));
-  const teams = (intramural.teams as { id: string; name: string; color: string }[]).map((t) => ({ ...t, points: points.get(t.id) ?? 0 }));
+  const teams = hasVirtueTeams
+    ? ((intramural?.teams ?? []) as { id: string; name: string; color: string }[]).map((t) => ({ ...t, points: points.get(t.id) ?? 0 }))
+    : [];
   // Parents see results and awards, not the per-coach detail.
-  res.json({ teams, sportsmanship, matches: user.role === "parent" ? matches.map(({ recordedBy: _r, ...m }) => m) : matches, awards });
+  res.json({ hasVirtueTeams, teams, sportsmanship, matches: user.role === "parent" ? matches.map(({ recordedBy: _r, ...m }) => m) : matches, awards });
 });
 
 coachingRoutes.post("/intramurals/:id/tally", async (req, res) => {
@@ -100,10 +108,14 @@ coachingRoutes.post("/intramurals/:id/awards", async (req, res) => {
   const user = me(req);
   requireStaff(user);
   const id = Number(req.params.id);
-  await requirePermission(user, "tally.write", id);
+  await requirePermission(user, "can_manage_virtues_or_events", id);
   const a = awardInput.parse(req.body);
   const p = await requirePlayer(user, a.playerId);
   if (p.intramuralId !== id) throw new HttpError(400, "That player is not in this intramural");
+  if (a.sessionId) {
+    const sess = await one<{ intramuralId: number }>(`SELECT intramural_id AS "intramuralId" FROM sessions WHERE id = $1`, [a.sessionId]);
+    if (!sess || sess.intramuralId !== id) throw new HttpError(400, "That session is not in this intramural");
+  }
   const now = today();
   const weekOf = addDays(now, -((weekdayOf(now) + 6) % 7)); // Monday of this week
   const row = await one(
@@ -244,12 +256,16 @@ coachingRoutes.post("/intramurals/:id/updates", async (req, res) => {
 coachingRoutes.delete("/updates/:id", async (req, res) => {
   const user = me(req);
   requireStaff(user);
-  const row = await one<{ id: number; intramuralId: number; authorId: number | null }>(
-    `SELECT id, intramural_id AS "intramuralId", author_id AS "authorId" FROM team_updates WHERE id = $1`,
+  const row = await one<{ id: number; intramuralId: number; authorId: number | null; authorRole: string | null }>(
+    `SELECT u.id, u.intramural_id AS "intramuralId", u.author_id AS "authorId", a.role AS "authorRole"
+       FROM team_updates u LEFT JOIN users a ON a.id = u.author_id WHERE u.id = $1`,
     [Number(req.params.id)],
   );
   if (!row) throw new HttpError(404, "Update not found");
   const ref = await requireSee(user, row.intramuralId);
+  if (!user.isSuperAdmin && (row.authorRole === "super_admin" || row.authorRole === "admin")) {
+    throw new HttpError(403, "Coaches cannot delete updates posted by an Admin or Super Admin");
+  }
   if (!user.isSuperAdmin && row.authorId !== user.id && !can(user, "can_post_updates", ref)) {
     throw new HttpError(403, "You cannot delete this update");
   }
@@ -330,6 +346,9 @@ coachingRoutes.get("/intramurals/:id/reports", async (req, res) => {
  */
 coachingRoutes.get("/parent/programs", async (req, res) => {
   const user = me(req);
+  if (user.role !== "parent" && !user.isSuperAdmin) {
+    throw new HttpError(403, "This is only available to parents and admins");
+  }
   res.json(
     await query(
       `SELECT i.id, i.name, i.short_code AS "shortCode", i.color, i.logo, i.kind, i.program_mode AS "programMode",

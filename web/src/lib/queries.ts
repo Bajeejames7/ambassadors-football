@@ -66,6 +66,7 @@ export interface Intramural {
   teams: { id: string; name: string; color: string }[];
   categories: string[];
   programMode: "school" | "club";
+  hasVirtueTeams?: boolean;
   termStart?: string | null;
   termEnd?: string | null;
   myAgeGroups?: string[];

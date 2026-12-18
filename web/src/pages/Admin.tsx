@@ -68,8 +68,8 @@ export function SetupTab({ i }: { i: Intramural }) {
           <h2 className="condensed text-lg text-navy">Program mode</h2>
           <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Program mode">
             {([
-              ["school", "School mode (e.g. Rafiki Classical)", "Exclusively enables the 4 Virtue Teams: team rosters, virtue points/tally, and player assignments."],
-              ["club", "Club mode (e.g. Rosslyn Academy)", "Hides the 4 Virtue Teams and manages Special Events & Camps (Summer Camp, clinics, tournaments)."],
+              ["school", "School Programme", "Term-based school football programme with weekly sessions, age groups, and reports. (Rafiki Classical also includes the 4 Virtue Teams.)"],
+              ["club", "Club Programme (e.g. Rosslyn Academy)", "Manages Special Events & Camps (Summer Camp, clinics, tournaments) alongside regular training."],
             ] as const).map(([mode, title, text]) => (
               <button type="button" role="radio" aria-checked={f.programMode === mode} key={mode} onClick={() => setF({ ...f, programMode: mode })}
                 className={`rounded-xl p-3 text-left ring-1 ${f.programMode === mode ? "bg-navy text-white ring-navy" : "ring-line"}`}>
@@ -189,7 +189,7 @@ function IntramuralMpesaSetup({ i }: { i: Intramural }) {
           <span className="label">M-PESA channel</span>
           <div className="inline-flex rounded-xl bg-page p-1 ring-1 ring-line" role="radiogroup">
             {(["paybill", "till"] as const).map((m) => (
-              <label key={m} className={`cursor-pointer rounded-lg px-3 py-2 text-sm font-bold ${f.method === m ? "bg-navy text-white" : "text-slate"}`}>
+              <label key={m} className={`flex min-h-11 cursor-pointer items-center rounded-lg px-3.5 py-2 text-sm font-bold ${f.method === m ? "bg-navy text-white" : "text-slate"}`}>
                 <input type="radio" className="sr-only" checked={f.method === m} onChange={() => setF({ ...f, method: m })} />{m === "paybill" ? "Paybill" : "Till"}
               </label>
             ))}
@@ -270,7 +270,7 @@ function AirtableSetup({ i }: { i: Intramural }) {
         <summary className="cursor-pointer text-sm font-semibold text-brand">Match your Airtable field names</summary>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {FIELDS.map(([k, label]) => (
-            <div key={k}><label className="label text-xs" htmlFor={`fm-${k}`}>{label}</label><input id={`fm-${k}`} className="field py-1.5 text-sm" value={f.fieldMap[k] ?? ""} onChange={(e) => setF({ ...f, fieldMap: { ...f.fieldMap, [k]: e.target.value } })} /></div>
+            <div key={k}><label className="label text-xs" htmlFor={`fm-${k}`}>{label}</label><input id={`fm-${k}`} className="field py-2 text-[16px]" value={f.fieldMap[k] ?? ""} onChange={(e) => setF({ ...f, fieldMap: { ...f.fieldMap, [k]: e.target.value } })} /></div>
           ))}
         </div>
       </details>
@@ -328,7 +328,7 @@ function AgeGroupChips({ i, user, onSaved }: { i: Intramural; user: any; onSaved
     <div className="mt-2 flex flex-wrap items-center gap-1" role="group" aria-label={`Age groups for ${user.name}`}>
       {AGE_GROUPS.map((g) => (
         <button type="button" key={g} aria-pressed={groups.includes(g)} onClick={() => toggle(g)}
-          className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${groups.includes(g) ? "bg-navy text-white ring-navy" : "text-slate ring-line"}`}>{g}</button>
+          className={`min-h-11 rounded-full px-3.5 py-2 text-xs font-bold ring-1 ${groups.includes(g) ? "bg-navy text-white ring-navy" : "text-slate ring-line"}`}>{g}</button>
       ))}
       <span className="pl-1 text-xs text-slate">{groups.length ? "" : "All ages"}</span>
     </div>
@@ -393,8 +393,8 @@ export function Coaches({ i }: { i: Intramural }) {
                   </p>
                   {u.email && <p className="truncate text-sm text-slate">{u.email}{u.phone ? ` · ${u.phone}` : ""}</p>}
                 </div>
-                {u.role === "coach" && p.includes("privileges.grant") && <button className="btn-ghost min-h-9" onClick={() => setEditing(u)}>Privileges</button>}
-                {u.role === "coach" && p.includes("roles.assign") && <button className="p-2 text-slate hover:text-bad" aria-label={`Remove ${u.name}`} onClick={() => remove(u)}><UserMinus className="h-4 w-4" /></button>}
+                {u.role === "coach" && p.includes("privileges.grant") && <button className="btn-ghost min-h-11" onClick={() => setEditing(u)}>Privileges</button>}
+                {u.role === "coach" && p.includes("roles.assign") && <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-page hover:text-bad" aria-label={`Remove ${u.name}`} onClick={() => remove(u)}><UserMinus className="h-4 w-4" /></button>}
               </div>
               {u.role === "coach" && p.includes("roles.assign") && <AgeGroupChips i={i} user={u} onSaved={refresh} />}
               {field.length > 0 && (
@@ -479,9 +479,9 @@ function ParentApprovals({ i }: { i: Intramural }) {
                 {r.children.filter((c: any) => !c.verified).map((c: any) => (
                   <li key={c.playerId} className="flex items-center justify-between gap-2 rounded-xl bg-page px-3 py-2">
                     <span className="text-[15px]"><span className="font-semibold">{c.name}</span><span className="block text-xs text-slate">Registered with {[c.guardianEmail, c.guardianPhone].filter(Boolean).join(" / ") || "no contact"}</span></span>
-                    <span className="flex gap-1">
-                      <button className="btn min-h-9 bg-good px-3 text-white" onClick={() => approve(r.id, [c.playerId])}><Check className="h-4 w-4" /> Confirm</button>
-                      <button className="btn-ghost min-h-9 px-3" aria-label="Not their child" onClick={() => reject(r.id, c.playerId)}><X className="h-4 w-4" /></button>
+                    <span className="flex gap-1.5">
+                      <button className="btn min-h-11 bg-good px-3.5 text-white" onClick={() => approve(r.id, [c.playerId])}><Check className="h-4 w-4" /> Confirm</button>
+                      <button className="btn-ghost min-h-11 min-w-11 px-3" aria-label="Not their child" onClick={() => reject(r.id, c.playerId)}><X className="h-4 w-4" /></button>
                     </span>
                   </li>
                 ))}
@@ -491,7 +491,7 @@ function ParentApprovals({ i }: { i: Intramural }) {
           {loose.map((r) => (
             <li key={r.id} className="sheet flex items-center gap-3">
               <div className="flex-1"><p className="font-bold text-navy">{r.name}</p><p className="text-sm text-slate">{r.email} · {r.phone} · no matching child found</p></div>
-              <button className="btn-ghost min-h-9" onClick={() => { setLinkFor(r); setPick([]); }}>Link a child</button>
+              <button className="btn-ghost min-h-11" onClick={() => { setLinkFor(r); setPick([]); }}>Link a child</button>
             </li>
           ))}
         </ul>
@@ -567,7 +567,7 @@ export function PaymentsTab({ i }: { i: Intramural }) {
       <div role="tablist" aria-label="Filter payments" className="mt-6 mb-3 flex flex-wrap gap-2">
         {PAY_FILTERS.map((f) => (
           <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}
-            className={`rounded-full px-3.5 py-2 text-sm font-semibold ${filter === f.id ? "bg-navy text-white" : "bg-white text-slate ring-1 ring-line"}`}>
+            className={`min-h-11 rounded-full px-4 py-2 text-sm font-semibold ${filter === f.id ? "bg-navy text-white" : "bg-white text-slate ring-1 ring-line"}`}>
             {f.label}{f.id === "pending" && totals.pending ? ` (${totals.pending})` : ""}
           </button>
         ))}
@@ -743,7 +743,7 @@ function UnpaidList({ i }: { i: Intramural }) {
         {q.data.map((a) => (
           <li key={a.id} className="flex items-center justify-between gap-3 py-2.5">
             <span className="text-[15px]"><span className="font-semibold">{a.playerName}</span> <span className="text-slate">{a.category}</span><span className="block text-sm">{a.title}{a.amount ? ` · ${money(Number(a.amount), i.currency)}` : ""}</span></span>
-            <button className="btn-ghost min-h-9 px-3" onClick={() => resolve(a.id)}>Mark paid</button>
+            <button className="btn-ghost min-h-11 px-3.5" onClick={() => resolve(a.id)}>Mark paid</button>
           </li>
         ))}
       </ul>

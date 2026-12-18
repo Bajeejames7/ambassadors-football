@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, can, me, requirePermission, requirePlayer, requireSee, requireStaff } from "../auth.js";
+import { HttpError, can, canAccessAgeGroup, coachAgeGroups, me, requirePermission, requirePlayer, requireSee, requireStaff } from "../auth.js";
 import { one, query } from "../db.js";
 import { isDate, normalizeEmail, normalizePhone, seasonOf, titleCaseName, today } from "../util.js";
 import {
@@ -21,10 +21,8 @@ playerRoutes.get("/intramurals/:id/players", async (req, res) => {
   const ref = await requirePermission(user, "roster.view", id);
   const q = String(req.query.q ?? "").trim().toLowerCase();
   const canViewPayments = can(user, "can_view_payment_status", ref) || can(user, "payments.manage", ref);
-  // ?mine=1 → only the age groups this coach works with here.
-  const mine = req.query.mine === "1"
-    ? (await one<{ ageGroups: string[] }>(`SELECT age_groups AS "ageGroups" FROM user_intramurals WHERE user_id = $1 AND intramural_id = $2`, [user.id, id]))?.ageGroups ?? []
-    : [];
+  // Always scope coaches to their assigned age groups (when non-empty).
+  const scopedAgeGroups = coachAgeGroups(user, id) ?? [];
   const rows = await query(
     `SELECT ${PLAYER_FIELDS}, ${GUARDIAN_FIELDS},
             EXISTS (SELECT 1 FROM parent_children pc WHERE pc.player_id = p.id AND pc.verified_at IS NOT NULL) AS "hasParentAccount",
@@ -33,7 +31,7 @@ playerRoutes.get("/intramurals/:id/players", async (req, res) => {
         AND ($2 = '' OR lower(p.first_name || ' ' || p.last_name) LIKE '%' || $2 || '%')
         AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
       ORDER BY p.category, p.first_name, p.last_name`,
-    [id, q, mine],
+    [id, q, scopedAgeGroups],
   );
   res.json(canViewPayments ? rows : rows.map(({ unpaidAlerts: _u, ...rest }) => rest));
 });
@@ -59,14 +57,23 @@ const editInput = z.object({
 
 playerRoutes.patch("/players/:id", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
   const p = await requirePlayer(user, Number(req.params.id));
   await requirePermission(user, "players.register", p.intramuralId);
   const e = editInput.parse(req.body);
+  if (e.category !== undefined && !canAccessAgeGroup(user, p.intramuralId, e.category)) {
+    throw new HttpError(403, "You can only assign players to your assigned age groups");
+  }
+  const im = await one<{ hasVirtueTeams: boolean }>(
+    `SELECT has_virtue_teams AS "hasVirtueTeams" FROM intramurals WHERE id = $1`,
+    [p.intramuralId],
+  );
+  const team = e.team !== undefined ? (im?.hasVirtueTeams ? e.team : "") : undefined;
   const phone = e.guardianPhone ? normalizePhone(e.guardianPhone) : e.guardianPhone;
   if (e.guardianPhone && !phone) throw new HttpError(400, "The parent's phone number does not look right");
   const cols: Record<string, unknown> = {
     first_name: e.firstName && titleCaseName(e.firstName), last_name: e.lastName !== undefined ? titleCaseName(e.lastName) : undefined,
-    date_of_birth: e.dateOfBirth, birth_year: e.birthYear, category: e.category, team: e.team,
+    date_of_birth: e.dateOfBirth, birth_year: e.birthYear, category: e.category, team,
     guardian_name: e.guardianName !== undefined ? titleCaseName(e.guardianName) : undefined,
     guardian_email: e.guardianEmail !== undefined ? normalizeEmail(e.guardianEmail) : undefined, guardian_phone: phone,
     medical_notes: e.medicalNotes, active: e.active,
@@ -89,7 +96,7 @@ playerRoutes.patch("/players/:id", async (req, res) => {
 playerRoutes.get("/players/:id/progress", async (req, res) => {
   const user = me(req);
   const p = await requirePlayer(user, Number(req.params.id));
-  const staff = user.role !== "parent";
+  const staff = user.role !== "parent" && !user.isHeadmaster;
   const season = String(req.query.season ?? seasonOf(today()));
   const player = await one(
     `SELECT ${PLAYER_FIELDS}${staff ? `, ${GUARDIAN_FIELDS}` : ""}, i.name AS "intramuralName", i.color, i.short_code AS "shortCode"
@@ -174,6 +181,10 @@ playerRoutes.post("/players/:id/feedback", async (req, res) => {
   const p = await requirePlayer(user, Number(req.params.id));
   await requirePermission(user, "feedback.write", p.intramuralId);
   const f = feedbackInput.parse(req.body);
+  if (f.sessionId) {
+    const sess = await one<{ intramuralId: number }>(`SELECT intramural_id AS "intramuralId" FROM sessions WHERE id = $1`, [f.sessionId]);
+    if (!sess || sess.intramuralId !== p.intramuralId) throw new HttpError(400, "That session is not in this intramural");
+  }
   const row = await one(
     `INSERT INTO coach_feedback (player_id, session_id, category, rating, note, coach_id, visible_to_parent)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
@@ -193,6 +204,10 @@ playerRoutes.post("/players/:id/virtues", async (req, res) => {
   const p = await requirePlayer(user, Number(req.params.id));
   await requirePermission(user, "virtues.score", p.intramuralId);
   const { sessionId, scores } = virtueInput.parse(req.body);
+  if (sessionId) {
+    const sess = await one<{ intramuralId: number }>(`SELECT intramural_id AS "intramuralId" FROM sessions WHERE id = $1`, [sessionId]);
+    if (!sess || sess.intramuralId !== p.intramuralId) throw new HttpError(400, "That session is not in this intramural");
+  }
   const entries = Object.entries(scores);
   if (!entries.length) throw new HttpError(400, "Score at least one virtue");
   const season = seasonOf(today());
@@ -228,13 +243,15 @@ playerRoutes.get("/sessions/:id/attendance", async (req, res) => {
   const s = await one(`SELECT intramural_id AS "intramuralId" FROM sessions WHERE id = $1`, [Number(req.params.id)]);
   if (!s) throw new HttpError(404, "That session does not exist");
   const ref = await requirePermission(user, "roster.view", s.intramuralId);
+  const scopedAgeGroups = coachAgeGroups(user, s.intramuralId) ?? [];
   const rows = await query(
     `SELECT p.id AS "playerId", p.first_name AS "firstName", p.last_name AS "lastName", p.category, p.team,
             a.status, a.checked_in_at AS "checkedInAt", a.recorded_at AS "recordedAt"
        FROM players p LEFT JOIN attendance a ON a.player_id = p.id AND a.session_id = $1
       WHERE p.intramural_id = $2 AND (p.active OR a.status IS NOT NULL)
+        AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
       ORDER BY p.category, p.first_name`,
-    [Number(req.params.id), s.intramuralId],
+    [Number(req.params.id), s.intramuralId, scopedAgeGroups],
   );
   res.json({ canTake: can(user, "attendance.take", ref), entries: rows });
 });
@@ -247,13 +264,14 @@ export { requireSee };
 
 /**
  * Emergency / Injury info for one player: medical notes and every way to reach
- * a parent right now. Staff only.
+ * a parent right now. Safety-critical: any active coach in this intramural &
+ * age group (and admins) can view it.
  */
 playerRoutes.get("/players/:id/emergency", async (req, res) => {
   const user = me(req);
   requireStaff(user);
   const p = await requirePlayer(user, Number(req.params.id));
-  await requirePermission(user, "can_manage_players_attendance", p.intramuralId);
+  await requirePermission(user, "roster.view", p.intramuralId);
   const player = await one(
     `SELECT p.id, p.first_name AS "firstName", p.last_name AS "lastName", p.category, p.medical_notes AS "medicalNotes",
             p.guardian_name AS "guardianName", p.guardian_phone AS "guardianPhone", p.guardian_email AS "guardianEmail",

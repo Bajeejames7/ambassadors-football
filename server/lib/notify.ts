@@ -56,12 +56,13 @@ export async function staffInIntramural(intramuralId: number): Promise<number[]>
   return rows.map((r) => r.id);
 }
 
-/** People who can approve parents for an intramural: its admins with the permission, and super admins. */
+/** People who can approve parents for an intramural: all active admins and super admins, plus any staff granted parents.approve. */
 export async function parentApprovers(intramuralId: number): Promise<number[]> {
   const rows = await query<{ id: number }>(
-    `SELECT u.id FROM users u WHERE u.role = 'super_admin'
+    `SELECT u.id FROM users u WHERE u.role IN ('super_admin', 'admin') AND u.status = 'active'
      UNION
      SELECT ui.user_id FROM user_intramurals ui
+       JOIN users u ON u.id = ui.user_id AND u.status = 'active'
        JOIN user_permissions up ON up.user_id = ui.user_id AND up.permission = 'parents.approve'
             AND (up.intramural_id IS NULL OR up.intramural_id = ui.intramural_id)
             AND (up.expires_at IS NULL OR up.expires_at > now())

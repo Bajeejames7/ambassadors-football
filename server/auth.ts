@@ -17,7 +17,7 @@ import { one, query } from "./db.js";
  * but hiding is never the protection.
  */
 
-export type Role = "super_admin" | "admin" | "coach" | "parent";
+export type Role = "super_admin" | "admin" | "coach" | "headmaster" | "parent";
 
 /** Permissions a super admin toggles per admin (the checkboxes in Creator Control). */
 export const ADMIN_PERMISSIONS = [
@@ -39,12 +39,12 @@ export const ADMIN_PERMISSIONS = [
  * listed with it, or a whole area of the app.
  */
 export const RESTRICTIONS = {
-  "intramurals.edit": { label: "Edit intramurals (Setup, schedules, Airtable)", permissions: ["schedules.edit", "airtable.manage"] },
-  "payments.view": { label: "View payments and fees", permissions: ["payments.manage"] },
-  "coaches.manage": { label: "Manage coaches (staff, assignments, privileges)", permissions: ["roles.assign", "privileges.grant"] },
+  "intramurals.edit": { label: "Edit intramurals (Setup, schedules, Airtable)", permissions: ["schedules.edit", "airtable.manage", "can_edit_schedule", "can_manage_virtues_or_events"] },
+  "payments.view": { label: "View payments and fees", permissions: ["payments.manage", "can_view_payment_status"] },
+  "coaches.manage": { label: "Manage coaches (staff, assignments, privileges)", permissions: ["roles.assign", "privileges.grant", "can_assign_coach_roles"] },
   "parents.manage": { label: "Manage parent accounts", permissions: ["parents.approve"] },
-  "players.register": { label: "Register and edit players", permissions: ["players.register"] },
-  "attendance.take": { label: "Take attendance", permissions: ["attendance.take"] },
+  "players.register": { label: "Register and edit players", permissions: ["players.register", "can_manage_players_attendance", "can_manage_attendance"] },
+  "attendance.take": { label: "Take attendance", permissions: ["attendance.take", "can_manage_players_attendance", "can_manage_attendance"] },
   "reports.generate": { label: "Matchday PDF reports", permissions: ["reports.generate"] },
   "equipment.check": { label: "Equipment checklist", permissions: ["equipment.check"] },
   "analytics.view": { label: "Attendance analytics", permissions: [] },
@@ -93,6 +93,8 @@ export type Permission =
   | (typeof ADMIN_PERMISSIONS)[number]
   | (typeof STAFF_BASE)[number]
   | IntramuralPrivilege
+  | "can_manage_attendance"
+  | "can_post_announcements"
   | typeof COUNTRY_OVERRIDE;
 
 export interface Grant {
@@ -114,6 +116,9 @@ export interface Me {
   isSuperAdmin: boolean;
   /** The real Super Admin (not an Admin with equal powers). */
   isRealSuperAdmin: boolean;
+  /** Read-only school headmaster bound to one school. */
+  isHeadmaster: boolean;
+  headmasterIntramuralId: number | null;
   /** Admins: powers a Super Admin has switched off. */
   restrictions: Restriction[];
   /** Set when a Super Admin is previewing this parent's portal (read-only). */
@@ -122,6 +127,8 @@ export interface Me {
   intramurals: number[];
   /** Per-intramural role for coaches/coordinators: intramuralId -> 'coach' | 'coordinator'. */
   intramuralRoles: Record<number, "coach" | "coordinator">;
+  /** Per-intramural assigned age groups for coaches (empty array = all age groups). */
+  ageGroupsByIntramural: Record<number, string[]>;
   /** Live (unexpired) permission grants. */
   grants: Grant[];
   /** Parents: verified children's player ids. */
@@ -133,6 +140,7 @@ export interface Me {
 export function defaultPositionTitle(role: Role, intramuralRole?: "coach" | "coordinator" | null): string {
   if (role === "super_admin") return "Super Admin";
   if (role === "admin") return "Admin";
+  if (role === "headmaster") return "School Headmaster";
   if (role === "parent") return "Parent";
   return intramuralRole === "coordinator" ? "Intramural Coordinator" : "Coach";
 }
@@ -189,6 +197,7 @@ export function isCreatorEmail(email: string): boolean {
 export async function loadMe(userId: number): Promise<(Me & { tokenVersion: number }) | null> {
   const row = await one(
     `SELECT id, email, phone, name, position_title AS "positionTitle", role, status, country_id AS "countryId",
+            headmaster_intramural_id AS "headmasterIntramuralId",
             must_change_password AS "mustChangePassword", token_version AS "tokenVersion"
        FROM users WHERE id = $1`,
     [userId],
@@ -198,9 +207,13 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
   // Admins and Super Admins share identical, full-system control across every
   // intramural/club, user onboarding, privileges, parents, and M-PESA settings.
   const isSuperAdmin = isRealSuperAdmin || (row.role === "admin" && row.status === "active");
+  const effectiveRole: Role = isRealSuperAdmin ? "super_admin" : row.role;
+  const isHeadmaster = effectiveRole === "headmaster";
   const [assigned, grants, kids, restricted] = await Promise.all([
-    query<{ id: number; intramuralRole: "coach" | "coordinator" }>(
-      `SELECT intramural_id AS id, intramural_role AS "intramuralRole" FROM user_intramurals WHERE user_id = $1`,
+    query<{ id: number; intramuralRole: "coach" | "coordinator"; ageGroups: string[]; countryId: number }>(
+      `SELECT ui.intramural_id AS id, ui.intramural_role AS "intramuralRole", ui.age_groups AS "ageGroups", i.country_id AS "countryId"
+         FROM user_intramurals ui JOIN intramurals i ON i.id = ui.intramural_id
+        WHERE ui.user_id = $1`,
       [userId],
     ),
     query<Grant>(
@@ -208,7 +221,7 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
          FROM user_permissions WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())`,
       [userId],
     ),
-    row.role === "parent"
+    effectiveRole === "parent"
       ? query<{ id: number; intramuralId: number }>(
           `SELECT p.id, p.intramural_id AS "intramuralId" FROM parent_children pc
              JOIN players p ON p.id = pc.player_id
@@ -220,22 +233,36 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
       ? query<{ restriction: Restriction }>(`SELECT restriction FROM admin_restrictions WHERE user_id = $1`, [userId])
       : Promise.resolve([]),
   ]);
+  const hasCountryOverride = grants.some((g) => g.permission === COUNTRY_OVERRIDE);
+  const visibleAssigned = effectiveRole === "coach" && !hasCountryOverride
+    ? assigned.filter((a) => a.countryId === row.countryId)
+    : isHeadmaster
+      ? []
+      : assigned;
   const intramuralRoles: Record<number, "coach" | "coordinator"> = {};
-  for (const a of assigned) intramuralRoles[a.id] = a.intramuralRole;
-  const assignedIds = assigned.map((a) => a.id);
+  const ageGroupsByIntramural: Record<number, string[]> = {};
+  for (const a of visibleAssigned) {
+    intramuralRoles[a.id] = a.intramuralRole;
+    ageGroupsByIntramural[a.id] = Array.isArray(a.ageGroups) ? a.ageGroups : [];
+  }
+  const assignedIds = visibleAssigned.map((a) => a.id);
+  const headmasterIntramuralId: number | null = isHeadmaster ? (row.headmasterIntramuralId ?? null) : null;
   return {
     ...row,
     positionTitle: row.positionTitle ?? "",
-    role: isRealSuperAdmin ? "super_admin" : row.role,
+    role: effectiveRole,
     isSuperAdmin,
     isRealSuperAdmin,
+    isHeadmaster,
+    headmasterIntramuralId,
     restrictions: restricted.map((r) => r.restriction).filter((r) => r in RESTRICTIONS),
     status: isRealSuperAdmin ? "active" : row.status,
     intramurals: assignedIds,
     intramuralRoles,
+    ageGroupsByIntramural,
     grants,
     children: kids.map((k) => k.id),
-    childIntramurals: [...new Set([...kids.map((k) => k.intramuralId), ...(row.role === "parent" ? assignedIds : [])])],
+    childIntramurals: [...new Set([...kids.map((k) => k.intramuralId), ...(effectiveRole === "parent" ? assignedIds : [])])],
   };
 }
 
@@ -284,7 +311,16 @@ export function requireRealSuperAdmin(user: Me): void {
 
 /** Every API route except sign-up, sign-in, public pages and the M-PESA callback sits behind this. */
 export async function requireUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  const header = req.headers.authorization ?? "";
+  let header = req.headers.authorization ?? "";
+  if (
+    !header &&
+    req.method === "GET" &&
+    typeof req.query.token === "string" &&
+    req.query.token.trim() &&
+    (/^\/sessions\/\d+\/report\.pdf$/.test(req.path) || req.path === "/analytics/attendance")
+  ) {
+    header = `Bearer ${req.query.token.trim()}`;
+  }
   if (header.startsWith("Bearer pv.")) {
     const pv = readPreviewToken(header.slice(7));
     const admin = pv ? await loadMe(pv.adminId) : null;
@@ -337,27 +373,31 @@ function hasGrant(user: Me, permission: string, intramuralId: number | null): bo
 export function canSeeIntramural(user: Me, ref: IntramuralRef): boolean {
   if (user.isSuperAdmin) return true;
   if (user.status !== "active") return false;
+  if (user.isHeadmaster) return user.headmasterIntramuralId !== null && user.headmasterIntramuralId === ref.id;
   if (user.role === "parent") return user.childIntramurals.includes(ref.id);
   if (!user.intramurals.includes(ref.id)) return false;
   return ref.countryId === user.countryId || hasGrant(user, COUNTRY_OVERRIDE, null);
 }
 
 /** Equivalent permissions so canonical granular checkboxes and legacy keys stay in sync. */
-const PERMISSION_ALIASES: Partial<Record<Permission, readonly string[]>> = {
+const PERMISSION_ALIASES: Record<string, readonly string[]> = {
   "schedules.edit": ["can_edit_schedule"],
   "can_edit_schedule": ["schedules.edit"],
   "roles.assign": ["can_assign_coach_roles"],
   "can_assign_coach_roles": ["roles.assign"],
-  "attendance.take": ["can_manage_players_attendance"],
-  "players.register": ["can_manage_players_attendance"],
-  "can_manage_players_attendance": ["attendance.take", "players.register"],
+  "attendance.take": ["can_manage_players_attendance", "can_manage_attendance"],
+  "players.register": ["can_manage_players_attendance", "can_manage_attendance"],
+  "can_manage_players_attendance": ["attendance.take", "players.register", "can_manage_attendance"],
+  "can_manage_attendance": ["can_manage_players_attendance", "attendance.take", "players.register"],
+  "can_post_updates": ["can_post_announcements"],
+  "can_post_announcements": ["can_post_updates"],
   "can_view_payment_status": ["payments.manage"],
 };
 
 /** Can this person do `permission` in this intramural? */
 export function can(user: Me, permission: Permission, ref: IntramuralRef): boolean {
   if (user.isSuperAdmin) return !revokedForAdmin(user, permission);
-  if (user.role === "parent" || !canSeeIntramural(user, ref)) return false;
+  if (user.role === "parent" || user.isHeadmaster || !canSeeIntramural(user, ref)) return false;
   if ((STAFF_BASE as readonly string[]).includes(permission)) return true;
   if (hasGrant(user, permission, ref.id)) return true;
   const aliases = PERMISSION_ALIASES[permission];
@@ -382,8 +422,15 @@ export async function requirePermission(user: Me, permission: Permission, intram
 }
 
 export function requireStaff(user: Me): void {
-  if (user.role === "parent") throw new HttpError(403, "This is for coaches and admins");
+  if (user.role === "parent" || user.isHeadmaster) throw new HttpError(403, "This is for coaches and admins");
   if (user.status !== "active") throw new HttpError(403, "Your account is waiting for approval");
+}
+
+export function requireHeadmaster(user: Me): number {
+  if (!user.isHeadmaster || user.status !== "active" || user.headmasterIntramuralId == null) {
+    throw new HttpError(403, "This is only available to an active school headmaster");
+  }
+  return user.headmasterIntramuralId;
 }
 
 /** Creator Control and other full-access actions: Admins and Super Admins (they are equal). */
@@ -391,13 +438,27 @@ export function requireSuperAdmin(user: Me): void {
   if (!user.isSuperAdmin) throw new HttpError(403, "Only an Admin or Super Admin can do this");
 }
 
+/** Returns null if unrestricted (admin, headmaster, parent, or coach with no age-group filter); otherwise the non-empty allowed age groups. */
+export function coachAgeGroups(user: Me, intramuralId: number): string[] | null {
+  if (user.isSuperAdmin || user.isHeadmaster || user.role === "parent") return null;
+  const groups = user.ageGroupsByIntramural[intramuralId];
+  return groups && groups.length > 0 ? groups : null;
+}
+
+export function canAccessAgeGroup(user: Me, intramuralId: number, category: string | null | undefined): boolean {
+  const allowedGroups = coachAgeGroups(user, intramuralId);
+  if (allowedGroups === null) return true;
+  return Boolean(category) && allowedGroups.includes(category!);
+}
+
 /**
- * Player-level access: parents only their own verified children; staff only
- * players in intramurals they can see.
+ * Player-level access: parents only their own verified children; headmasters
+ * only players in their bound school; coaches only players in their assigned
+ * intramurals and age groups.
  */
-export async function requirePlayer(user: Me, playerId: number): Promise<{ id: number; intramuralId: number; ref: IntramuralRef }> {
-  const row = await one<{ id: number; intramuralId: number }>(
-    `SELECT id, intramural_id AS "intramuralId" FROM players WHERE id = $1`,
+export async function requirePlayer(user: Me, playerId: number): Promise<{ id: number; intramuralId: number; category: string; ref: IntramuralRef }> {
+  const row = await one<{ id: number; intramuralId: number; category: string }>(
+    `SELECT id, intramural_id AS "intramuralId", category FROM players WHERE id = $1`,
     [playerId],
   );
   if (!row) throw new HttpError(404, "That player does not exist");
@@ -406,6 +467,8 @@ export async function requirePlayer(user: Me, playerId: number): Promise<{ id: n
     if (user.status !== "active" || !user.children.includes(playerId)) throw new HttpError(403, "You can only see your own children");
   } else if (!canSeeIntramural(user, ref)) {
     throw new HttpError(403, "You do not have access to this player");
+  } else if (!canAccessAgeGroup(user, row.intramuralId, row.category)) {
+    throw new HttpError(403, "You only have access to players in your assigned age groups");
   }
   return { ...row, ref };
 }
@@ -414,6 +477,7 @@ export async function requirePlayer(user: Me, playerId: number): Promise<{ id: n
 export function visibleIntramuralIds(user: Me): number[] | null {
   if (user.isSuperAdmin) return null;
   if (user.status !== "active") return [];
+  if (user.isHeadmaster) return user.headmasterIntramuralId !== null ? [user.headmasterIntramuralId] : [];
   if (user.role === "parent") return user.childIntramurals;
   return user.intramurals;
 }

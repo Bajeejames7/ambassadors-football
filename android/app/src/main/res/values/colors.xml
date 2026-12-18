@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy">#0F2147</color>
+    <color name="navy_light">#1A356B</color>
+    <color name="brand_blue">#2563EB</color>
+    <color name="brand_blue_pressed">#1D4ED8</color>
+    <color name="white">#FFFFFF</color>
+    <color name="subtitle_ice">#CBD5E1</color>
+    <color name="status_soft">#D6E2F5</color>
+    <color name="footer_text">#F8FAFC</color>
+    <color name="ic_launcher_background">#0F2147</color>
+</resources>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CloudOff, Minus, Plus, RefreshCw, Search, Trash2, UserPlus } from "lucide-react";
 import { cached, dismissFailed, enqueue, flush, useOffline, type Op } from "../lib/offline";
 import { useIntramural } from "../lib/queries";
-import { dateTime12, shortDate, titleCase } from "../lib/format";
+import { dateTime12, hasVirtueTeams, shortDate, titleCase } from "../lib/format";
 import { api } from "../lib/api";
 import { Empty, ErrorNote, NameInput, Notice, PageTitle, PendingBadge, SectionTitle, Spinner, Tabs } from "../components/ui";
 
@@ -36,7 +36,7 @@ export function FieldCheckIn() {
     <>
       <PageTitle banner title="Field check-in" sub={<>{i.name} · {shortDate(s.date)} · {s.timeLabel}</>} action={<OfflineChip />} />
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      {tab === "roll" && <RollCall sessionId={sessionId} intramuralId={i.id} canTake={perms.includes("attendance.take")} teams={i.teams} />}
+      {tab === "roll" && <RollCall sessionId={sessionId} intramuralId={i.id} canTake={perms.includes("attendance.take")} teams={i.teams} showTeams={hasVirtueTeams(i)} />}
       {tab === "walkin" && <WalkIn sessionId={sessionId} intramural={i} onDone={() => setTab("roll")} />}
       {tab === "equipment" && <Equipment sessionId={sessionId} />}
       {tab === "match" && <MatchAndWelfare sessionId={sessionId} intramural={i} />}
@@ -62,8 +62,8 @@ function usePendingAttendance(sessionId: number) {
   }, [pending, sessionId]);
 }
 
-function RollCall({ sessionId, intramuralId, canTake, teams }: { sessionId: number; intramuralId: number; canTake: boolean; teams: { id: string; name: string }[] }) {
-  const teamName = (id: string) => teams.find((t) => t.id === id)?.name ?? id;
+function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sessionId: number; intramuralId: number; canTake: boolean; teams: { id: string; name: string }[]; showTeams: boolean }) {
+  const teamName = (id: string) => (showTeams ? teams.find((t) => t.id === id)?.name ?? id : "");
   const roll = useQuery({ queryKey: ["attendance", sessionId], queryFn: () => cached<{ canTake: boolean; entries: RosterRow[] }>(`/sessions/${sessionId}/attendance`) });
   const pending = usePendingAttendance(sessionId);
   const { pending: queue } = useOffline();
@@ -102,9 +102,9 @@ function RollCall({ sessionId, intramuralId, canTake, teams }: { sessionId: numb
           <input className="field pl-10" placeholder="Search the roster" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the roster" />
         </div>
         {categories.length > 1 && (
-          <div className="mt-2 flex gap-1 overflow-x-auto">
+          <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
             {["", ...categories].map((c) => (
-              <button key={c || "all"} onClick={() => setCategory(c)} className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold ${category === c ? "bg-navy text-white" : "bg-white ring-1 ring-line"}`}>{c || "All"}</button>
+              <button key={c || "all"} onClick={() => setCategory(c)} className={`min-h-11 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-semibold ${category === c ? "bg-navy text-white" : "bg-white ring-1 ring-line"}`}>{c || "All"}</button>
             ))}
           </div>
         )}
@@ -141,9 +141,9 @@ function RollCall({ sessionId, intramuralId, canTake, teams }: { sessionId: numb
                   {isPending && <PendingBadge />}
                 </div>
                 {canTake && (
-                  <div className="mt-2 flex gap-1 pl-[3.75rem]">
+                  <div className="mt-2 flex flex-wrap gap-1.5 pl-[3.75rem]">
                     {(["late", "absent", "excused"] as const).map((x) => (
-                      <button key={x} onClick={() => mark(e, x)} className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${st === x ? "bg-navy text-white ring-navy" : "ring-line text-slate"}`}>
+                      <button key={x} onClick={() => mark(e, x)} className={`min-h-11 rounded-full px-3.5 py-2 text-xs font-semibold ring-1 ${st === x ? "bg-navy text-white ring-navy" : "ring-line text-slate"}`}>
                         {x[0].toUpperCase() + x.slice(1)}
                       </button>
                     ))}
@@ -211,7 +211,7 @@ function WalkIn({ sessionId, intramural, onDone }: { sessionId: number; intramur
               {airResults.map((r) => (
                 <li key={r.recordId} className="flex items-center justify-between gap-2 py-2">
                   <span><span className="font-semibold">{r.firstName} {r.lastName}</span> <span className="text-sm text-slate">{r.category}</span></span>
-                  {r.playerId ? <span className="text-sm text-slate">Already on roster</span> : <button className="btn-ghost min-h-9" onClick={() => importRecord(r.recordId)}>Add & check in</button>}
+                  {r.playerId ? <span className="text-sm text-slate">Already on roster</span> : <button className="btn-ghost min-h-11" onClick={() => importRecord(r.recordId)}>Add & check in</button>}
                 </li>
               ))}
             </ul>
@@ -236,7 +236,7 @@ function WalkIn({ sessionId, intramural, onDone }: { sessionId: number; intramur
           <div><label className="label" htmlFor="we">Parent email</label><input id="we" className="field" type="email" value={f.guardianEmail} onChange={(e) => setF({ ...f, guardianEmail: e.target.value })} /></div>
         </div>
         <div><label className="label" htmlFor="wm">Allergies or medical notes</label><textarea id="wm" className="field" rows={2} value={f.medicalNotes} onChange={(e) => setF({ ...f, medicalNotes: e.target.value })} /></div>
-        <p className="text-xs text-slate">The parent can sign up with this phone or email to follow their child.</p>
+        <p className="text-xs text-slate">An administrator can create a parent account with this phone or email to follow their child.</p>
         {done && <Notice tone="good">{done}</Notice>}
         <button className="btn-primary h-12"><UserPlus className="h-4 w-4" /> Register and check in</button>
       </form>
@@ -291,13 +291,13 @@ function Equipment({ sessionId }: { sessionId: number }) {
                   <p className="font-bold text-navy">{it.name}</p>
                   <p className={`text-sm ${short ? "font-semibold text-bad" : "text-slate"}`}>{short ? `${it.expected - v.counted} short of ${it.expected}` : `Expected ${it.expected}`}</p>
                 </div>
-                <button className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-line" aria-label={`One fewer ${it.name}`} onClick={() => setItem(it.id, { ...v, counted: Math.max(0, v.counted - 1) })}><Minus className="h-4 w-4" /></button>
+                <button className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-line" aria-label={`One fewer ${it.name}`} onClick={() => setItem(it.id, { ...v, counted: Math.max(0, v.counted - 1) })}><Minus className="h-4 w-4" /></button>
                 <span className="display w-10 text-center text-2xl" aria-live="polite">{v.counted}</span>
-                <button className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-line" aria-label={`One more ${it.name}`} onClick={() => setItem(it.id, { ...v, counted: v.counted + 1 })}><Plus className="h-4 w-4" /></button>
+                <button className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-line" aria-label={`One more ${it.name}`} onClick={() => setItem(it.id, { ...v, counted: v.counted + 1 })}><Plus className="h-4 w-4" /></button>
               </div>
-              <div className="mt-2 flex gap-1">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {(["good", "damaged", "missing"] as const).map((c) => (
-                  <button key={c} onClick={() => setItem(it.id, { ...v, condition: c })} className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${v.condition === c ? "bg-navy text-white ring-navy" : "text-slate ring-line"}`}>{c[0].toUpperCase() + c.slice(1)}</button>
+                  <button key={c} onClick={() => setItem(it.id, { ...v, condition: c })} className={`min-h-11 rounded-full px-3.5 py-2 text-xs font-semibold ring-1 ${v.condition === c ? "bg-navy text-white ring-navy" : "text-slate ring-line"}`}>{c[0].toUpperCase() + c.slice(1)}</button>
                 ))}
               </div>
             </li>
@@ -312,9 +312,16 @@ function Equipment({ sessionId }: { sessionId: number }) {
   );
 }
 
-function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramural: { id: number; teams: { id: string; name: string; color: string }[]; categories: string[] } }) {
+function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramural: { id: number; slug?: string; hasVirtueTeams?: boolean; teams: { id: string; name: string; color: string }[]; categories: string[] } }) {
+  const virtueEnabled = hasVirtueTeams(intramural);
   const roll = useQuery({ queryKey: ["attendance", sessionId], queryFn: () => cached<{ entries: RosterRow[] }>(`/sessions/${sessionId}/attendance`) });
-  const [m, setM] = useState({ team: intramural.teams[0]?.name ?? "", opponent: intramural.teams[1]?.name ?? "", points: 0, opponentPoints: 0, category: intramural.categories[0] ?? "" });
+  const [m, setM] = useState({
+    team: virtueEnabled ? (intramural.teams[0]?.name ?? "") : "",
+    opponent: virtueEnabled ? (intramural.teams[1]?.name ?? "") : "",
+    points: 0,
+    opponentPoints: 0,
+    category: intramural.categories[0] ?? "",
+  });
   const [j, setJ] = useState({ playerId: 0, severity: "knock", bodyPart: "", description: "", actionTaken: "" });
   const [msg, setMsg] = useState("");
   const saveMatch = async (e: React.FormEvent) => {
@@ -339,9 +346,9 @@ function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramu
     <div className="text-center">
       <p className="text-xs font-semibold text-slate">{label}</p>
       <div className="mt-1 flex items-center justify-center gap-2">
-        <button type="button" className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-line" aria-label={`${label} minus one`} onClick={() => setM({ ...m, [key]: Math.max(0, m[key] - 1) })}><Minus className="h-4 w-4" /></button>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-line" aria-label={`${label} minus one`} onClick={() => setM({ ...m, [key]: Math.max(0, m[key] - 1) })}><Minus className="h-4 w-4" /></button>
         <span className="display w-12 text-[2.6rem] text-navy">{m[key]}</span>
-        <button type="button" className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-line" aria-label={`${label} plus one`} onClick={() => setM({ ...m, [key]: m[key] + 1 })}><Plus className="h-4 w-4" /></button>
+        <button type="button" className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-line" aria-label={`${label} plus one`} onClick={() => setM({ ...m, [key]: m[key] + 1 })}><Plus className="h-4 w-4" /></button>
       </div>
     </div>
   );
@@ -363,16 +370,16 @@ function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramu
         <button className="btn-primary">Save score</button>
       </form>
 
-      {intramural.teams.length > 0 && (
+      {virtueEnabled && intramural.teams.length > 0 && (
         <>
           <SectionTitle>Virtue team points</SectionTitle>
           <div className="grid grid-cols-2 gap-2">
             {intramural.teams.map((t) => (
               <div key={t.id} className="sheet p-3">
                 <p className="flex items-center gap-2 font-bold text-navy"><span className="h-3 w-3 rounded-full" style={{ background: t.color }} aria-hidden />{t.name}</p>
-                <div className="mt-2 flex gap-1">
-                  <button className="btn-ghost min-h-9 flex-1 px-2 text-xs" onClick={() => point(t.id, "virtue_points")}>+1 point</button>
-                  <button className="btn-ghost min-h-9 flex-1 px-2 text-xs" onClick={() => point(t.id, "sportsmanship")}>+1 fair play</button>
+                <div className="mt-2 flex gap-1.5">
+                  <button className="btn-ghost min-h-11 flex-1 px-2 text-xs" onClick={() => point(t.id, "virtue_points")}>+1 point</button>
+                  <button className="btn-ghost min-h-11 flex-1 px-2 text-xs" onClick={() => point(t.id, "sportsmanship")}>+1 fair play</button>
                 </div>
               </div>
             ))}
@@ -424,7 +431,7 @@ export function QueuePage() {
       )}
       {failed.length > 0 && (
         <>
-          <SectionTitle action={<button className="text-sm font-semibold text-brand" onClick={() => void dismissFailed()}>Clear all</button>}>Not saved</SectionTitle>
+          <SectionTitle action={<button className="min-h-11 px-2 text-sm font-semibold text-brand" onClick={() => void dismissFailed()}>Clear all</button>}>Not saved</SectionTitle>
           <ul className="grid gap-2">
             {failed.map((o) => (
               <li key={o.id} className="sheet flex items-start gap-3 ring-bad/30">
@@ -432,7 +439,7 @@ export function QueuePage() {
                   <p className="font-semibold">{o.label}</p>
                   <p className="text-sm text-bad">{o.error}</p>
                 </div>
-                <button aria-label="Dismiss" onClick={() => void dismissFailed(o.id)} className="p-1 text-slate"><Trash2 className="h-4 w-4" /></button>
+                <button aria-label="Dismiss" onClick={() => void dismissFailed(o.id)} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-page"><Trash2 className="h-4 w-4" /></button>
               </li>
             ))}
           </ul>

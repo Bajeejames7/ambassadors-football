@@ -4,10 +4,12 @@ import { createApp } from "./app.js";
 import { config } from "./config.js";
 import { migrate } from "./migrations.js";
 import { processAirtableOutbox } from "./lib/airtable.js";
+import { loadDarajaFromDb } from "./lib/mpesa.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 await migrate();
+await loadDarajaFromDb();
 // dist/server/index.js in production; the built web app is in dist/web.
 const app = createApp(path.resolve(here, "../web"));
 app.listen(config.port, () => {

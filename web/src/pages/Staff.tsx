@@ -125,7 +125,7 @@ export function SchedulePage() {
                     </div>
                   </div>
                 );
-                return <li key={s.id}>{me!.role === "parent" ? body : <Link to={`/s/${s.id}`}>{body}</Link>}</li>;
+                return <li key={s.id}>{me!.role === "parent" || me!.role === "headmaster" ? body : <Link to={`/s/${s.id}`}>{body}</Link>}</li>;
               })}
             </ul>
           </section>
@@ -220,7 +220,7 @@ export function SessionPage() {
           <li key={r.role} className="flex items-center justify-between gap-3 py-2.5">
             <span className="text-[15px] font-semibold">{r.role}</span>
             {s.canAssignRoles ? (
-              <select className="field max-w-[55%] py-1.5 text-sm" value={r.userId ?? ""} onChange={(e) => assign(r.role, e.target.value ? Number(e.target.value) : null)} aria-label={`Coach for ${r.role}`}>
+              <select className="field max-w-[55%] py-2 text-[16px]" value={r.userId ?? ""} onChange={(e) => assign(r.role, e.target.value ? Number(e.target.value) : null)} aria-label={`Coach for ${r.role}`}>
                 <option value="">Unassigned</option>
                 {s.coaches.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -293,7 +293,7 @@ export function ScheduleEditor({ value, onChange }: { value: { time: string; act
           <div key={k} className="flex gap-2">
             <input type="time" className="field w-32" value={r.time} aria-label="Time" onChange={(e) => onChange(value.map((x, n) => (n === k ? { ...x, time: e.target.value } : x)))} />
             <input className="field" value={r.activity} aria-label="Activity" onChange={(e) => onChange(value.map((x, n) => (n === k ? { ...x, activity: e.target.value } : x)))} />
-            <button type="button" className="px-2 text-slate" aria-label="Remove row" onClick={() => onChange(value.filter((_, n) => n !== k))}>×</button>
+            <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-page" aria-label="Remove row" onClick={() => onChange(value.filter((_, n) => n !== k))}>×</button>
           </div>
         ))}
         <button type="button" className="btn-ghost justify-self-start" onClick={() => onChange([...value, { time: value.at(-1)?.time ?? "15:00", activity: "" }])}>Add a row</button>
@@ -375,7 +375,7 @@ function AddFixture({ i, onClose, onSaved }: { i: Intramural; onClose: () => voi
       <form onSubmit={save} className="grid gap-3">
         <div className="grid grid-cols-2 gap-2">
           {((i.programMode === "club" ? ["camp", "clinic", "tournament", "match", "training"] : ["match", "tournament", "training"]) as ("camp" | "clinic" | "match" | "tournament" | "training")[]).map((k) => (
-            <button type="button" key={k} onClick={() => setF({ ...f, kind: k })} className={`rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${f.kind === k ? "bg-navy text-white ring-navy" : "ring-line"}`}>
+            <button type="button" key={k} onClick={() => setF({ ...f, kind: k })} className={`min-h-11 rounded-xl px-3 py-2 text-sm font-semibold ring-1 ${f.kind === k ? "bg-navy text-white ring-navy" : "ring-line"}`}>
               {k === "training" ? "Extra training" : k[0].toUpperCase() + k.slice(1)}
             </button>
           ))}

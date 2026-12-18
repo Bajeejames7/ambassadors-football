@@ -15,13 +15,35 @@ import { airtableRoutes } from "./routes/airtable.js";
 import { syncRoutes } from "./routes/sync.js";
 import { reportRoutes } from "./routes/reports.js";
 import { controlRoutes, publicControlRoutes } from "./routes/control.js";
+import { headmasterRoutes } from "./routes/headmaster.js";
+
+const ALLOWED_CORS_ORIGINS = new Set(["https://localhost", "capacitor://localhost"]);
+
+function isAllowedCorsOrigin(origin: string): boolean {
+  return (
+    ALLOWED_CORS_ORIGINS.has(origin) ||
+    /^http:\/\/localhost(:\d+)?$/.test(origin) ||
+    /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)
+  );
+}
 
 export function createApp(webDir?: string) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && isAllowedCorsOrigin(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("X-Frame-Options", "DENY");
@@ -49,7 +71,7 @@ export function createApp(webDir?: string) {
   // Everything else needs a signed-in person.
   api.use(accountRoutes);
   api.use(requireUser);
-  api.use(controlRoutes, creatorRoutes, peopleRoutes, intramuralRoutes, sessionRoutes, playerRoutes, coachingRoutes, paymentRoutes, airtableRoutes, syncRoutes, reportRoutes);
+  api.use(headmasterRoutes, controlRoutes, creatorRoutes, peopleRoutes, intramuralRoutes, sessionRoutes, playerRoutes, coachingRoutes, paymentRoutes, airtableRoutes, syncRoutes, reportRoutes);
   api.use((_req, res) => {
     res.status(404).json({ error: "Not found" });
   });

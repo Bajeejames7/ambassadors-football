@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpError, type Me, authorOf, requirePermission, requireStaff, requireSee, intramuralRef } from "../auth.js";
+import { HttpError, type Me, authorOf, canAccessAgeGroup, requirePermission, requireStaff, requireSee, intramuralRef } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { titleCaseName, normalizePhone, normalizeEmail, isDate, ageGroupFor, seasonOf, today } from "../util.js";
 import { allAdmins, notify, parentsOf } from "./notify.js";
@@ -42,7 +42,15 @@ export async function recordAttendance(me: Me, input: z.infer<typeof attendanceI
   const intramuralId = await sessionIntramural(input.sessionId);
   await requirePermission(me, "attendance.take", intramuralId);
   const playerIds = input.entries.map((e) => e.playerId);
-  const valid = await query<{ id: number }>(`SELECT id FROM players WHERE id = ANY($1) AND intramural_id = $2`, [playerIds, intramuralId]);
+  const valid = await query<{ id: number; category: string }>(
+    `SELECT id, category FROM players WHERE id = ANY($1) AND intramural_id = $2`,
+    [playerIds, intramuralId],
+  );
+  for (const v of valid) {
+    if (!canAccessAgeGroup(me, intramuralId, v.category)) {
+      throw new HttpError(403, "You can only record attendance for your assigned age groups");
+    }
+  }
   const ok = new Set(valid.map((v) => v.id));
   let saved = 0;
   for (const e of input.entries) {
@@ -93,8 +101,9 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
     const existing = await one(`SELECT id FROM players WHERE client_id = $1`, [input.clientId]);
     if (existing) return { id: existing.id as number, duplicate: true };
   }
-  const country = await one<{ prefix: string }>(
-    `SELECT c.phone_prefix AS prefix FROM intramurals i JOIN countries c ON c.id = i.country_id WHERE i.id = $1`,
+  const country = await one<{ prefix: string; hasVirtueTeams: boolean }>(
+    `SELECT c.phone_prefix AS prefix, i.has_virtue_teams AS "hasVirtueTeams"
+       FROM intramurals i JOIN countries c ON c.id = i.country_id WHERE i.id = $1`,
     [input.intramuralId],
   );
   const phone = input.guardianPhone ? normalizePhone(input.guardianPhone, country?.prefix) : null;
@@ -104,7 +113,16 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
 
   const birthYear = input.birthYear ?? (input.dateOfBirth ? Number(input.dateOfBirth.slice(0, 4)) : null);
   // Players land in their age-group roster automatically.
-  const category = input.category || (birthYear ? ageGroupFor(birthYear, Number(seasonOf(today()))) : "");
+  const rawCategory = input.category.trim().replace(/^under\s*(\d+)$/i, "U$1").replace(/^u\s*(\d+)$/i, "U$1");
+  const category = rawCategory || (birthYear ? ageGroupFor(birthYear, Number(seasonOf(today()))) : "");
+  if (!canAccessAgeGroup(me, input.intramuralId, category)) {
+    throw new HttpError(403, "You can only register players in your assigned age groups");
+  }
+  // Virtue teams apply strictly to Rafiki Classical.
+  const team = country?.hasVirtueTeams ? input.team : "";
+  if (input.checkIn && (await sessionIntramural(input.checkIn.sessionId)) !== input.intramuralId) {
+    throw new HttpError(400, "That session is not in this intramural");
+  }
   const firstName = titleCaseName(input.firstName);
   const lastName = titleCaseName(input.lastName);
   const dupe = await one(
@@ -122,7 +140,7 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
         `INSERT INTO players (intramural_id, first_name, last_name, date_of_birth, category, team, guardian_name,
                               guardian_email, guardian_phone, medical_notes, source, client_id, created_by, birth_year)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-        [input.intramuralId, firstName, lastName, input.dateOfBirth ?? null, category, input.team,
+        [input.intramuralId, firstName, lastName, input.dateOfBirth ?? null, category, team,
          titleCaseName(input.guardianName), email, phone ?? "", input.medicalNotes, input.walkIn ? "walk_in" : "app",
          input.clientId ?? null, me.id, birthYear],
       )
@@ -179,6 +197,19 @@ export const tallyInput = z.object({
 export async function addTally(me: Me, input: z.infer<typeof tallyInput>) {
   requireStaff(me);
   await requirePermission(me, "tally.write", input.intramuralId);
+  if (input.kind === "virtue_points") {
+    await requirePermission(me, "can_manage_virtues_or_events", input.intramuralId);
+    const im = await one<{ hasVirtueTeams: boolean }>(
+      `SELECT has_virtue_teams AS "hasVirtueTeams" FROM intramurals WHERE id = $1`,
+      [input.intramuralId],
+    );
+    if (!im?.hasVirtueTeams) {
+      throw new HttpError(400, "Virtue teams (Fortitude, Wisdom, Temperance, Justice) apply only to Rafiki Classical");
+    }
+  }
+  if (input.category && !canAccessAgeGroup(me, input.intramuralId, input.category)) {
+    throw new HttpError(403, "You can only record tallies for your assigned age groups");
+  }
   if (input.sessionId && (await sessionIntramural(input.sessionId)) !== input.intramuralId) throw new HttpError(400, "That session is not in this intramural");
   const row = await one(
     `INSERT INTO tally_events (intramural_id, session_id, kind, team, opponent, points, opponent_points, category, note, recorded_by, client_id)
@@ -247,9 +278,15 @@ export const mentorshipInput = z.object({
 export async function addMentorshipLog(me: Me, input: z.infer<typeof mentorshipInput>) {
   requireStaff(me);
   await requirePermission(me, "mentorship.write", input.intramuralId);
+  if (input.sessionId && (await sessionIntramural(input.sessionId)) !== input.intramuralId) {
+    throw new HttpError(400, "That session is not in this intramural");
+  }
   if (input.playerId) {
-    const p = await one(`SELECT intramural_id FROM players WHERE id = $1`, [input.playerId]);
+    const p = await one<{ intramural_id: number; category: string }>(`SELECT intramural_id, category FROM players WHERE id = $1`, [input.playerId]);
     if (!p || p.intramural_id !== input.intramuralId) throw new HttpError(400, "That player is not in this intramural");
+    if (!canAccessAgeGroup(me, input.intramuralId, p.category)) {
+      throw new HttpError(403, "You only have access to players in your assigned age groups");
+    }
   }
   if (!input.discussionNotes && !input.prayerPoints && !input.welfareObservation && !input.scripture) {
     throw new HttpError(400, "Write at least one note");
@@ -278,9 +315,18 @@ export const injuryInput = z.object({
 
 export async function reportInjury(me: Me, input: z.infer<typeof injuryInput>) {
   requireStaff(me);
-  const player = await one(`SELECT intramural_id AS "intramuralId", first_name AS "firstName" FROM players WHERE id = $1`, [input.playerId]);
+  const player = await one<{ intramuralId: number; firstName: string; category: string }>(
+    `SELECT intramural_id AS "intramuralId", first_name AS "firstName", category FROM players WHERE id = $1`,
+    [input.playerId],
+  );
   if (!player) throw new HttpError(404, "That player does not exist");
   await requirePermission(me, "injuries.report", player.intramuralId);
+  if (!canAccessAgeGroup(me, player.intramuralId, player.category)) {
+    throw new HttpError(403, "You only have access to players in your assigned age groups");
+  }
+  if (input.sessionId && (await sessionIntramural(input.sessionId)) !== player.intramuralId) {
+    throw new HttpError(400, "That session is not in this intramural");
+  }
   const row = await one(
     `INSERT INTO injuries (player_id, session_id, severity, body_part, description, action_taken, reported_by, client_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (client_id) DO NOTHING RETURNING id`,
@@ -346,6 +392,9 @@ export async function submitSessionReport(me: Me, input: z.infer<typeof sessionR
   );
   if (!s) throw new HttpError(404, "That session does not exist");
   await requirePermission(me, "mentorship.write", s.intramuralId);
+  if (input.ageGroup && !canAccessAgeGroup(me, s.intramuralId, input.ageGroup)) {
+    throw new HttpError(403, "You can only submit reports for your assigned age groups");
+  }
   if (!input.attendanceSummary && !input.playerProgress && !input.pitchNotes) throw new HttpError(400, "Write at least one note for the admins");
   const row = await one(
     `INSERT INTO session_reports (session_id, coach_id, age_group, present_count, roster_count, attendance_summary, player_progress, pitch_notes, client_id)

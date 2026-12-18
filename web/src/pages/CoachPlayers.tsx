@@ -101,7 +101,7 @@ function addDays(date: string, n: number) {
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={`rounded-full px-3 py-1.5 text-sm font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={`min-h-11 rounded-full px-3.5 py-2 text-sm font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}>
       {children}
     </button>
   );

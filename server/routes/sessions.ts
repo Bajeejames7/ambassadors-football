@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, authorOf, can, me, requirePermission, requireSee, intramuralRef } from "../auth.js";
+import { HttpError, authorOf, can, me, requireAllowed, requirePermission, requireSee, requireStaff, visibleIntramuralIds, intramuralRef } from "../auth.js";
 import { one, query } from "../db.js";
 import { isDate, today, addDays, weekdayOf, WEEKDAYS, formatTime12, hhmm } from "../util.js";
 import { ensureUpcomingSessions } from "./intramurals.js";
@@ -36,10 +36,10 @@ sessionRoutes.get("/intramurals/:id/sessions", async (req, res) => {
   res.json(rows.map((r) => decorate(user.role === "parent" ? { ...r, roles: undefined, pollAnswers: undefined, myAnswer: undefined } : r)));
 });
 
-/** Upcoming sessions across every intramural the person can see (home screen, parent schedule). */
+/** Upcoming sessions across every intramural the person can see (home screen, parent schedule, headmaster). */
 sessionRoutes.get("/sessions/upcoming", async (req, res) => {
   const user = me(req);
-  const ids = user.isSuperAdmin ? null : user.role === "parent" ? user.childIntramurals : user.intramurals;
+  const ids = visibleIntramuralIds(user);
   const visible: number[] = [];
   for (const id of ids ?? (await query<{ id: number }>(`SELECT id FROM intramurals WHERE NOT archived`)).map((r) => r.id)) {
     try { await requireSee(user, id); visible.push(id); } catch { /* other country */ }
@@ -72,7 +72,9 @@ sessionRoutes.get("/sessions/:id", async (req, res) => {
     [s.id],
   );
   const coaches = await query(
-    `SELECT u.id, u.name FROM user_intramurals ui JOIN users u ON u.id = ui.user_id WHERE ui.intramural_id = $1 AND u.status = 'active' ORDER BY u.name`,
+    `SELECT u.id, u.name FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+      WHERE ui.intramural_id = $1 AND u.role IN ('super_admin', 'admin', 'coach') AND u.status = 'active'
+      ORDER BY u.name`,
     [s.intramuralId],
   );
   res.json(
@@ -107,11 +109,17 @@ const sessionInput = z.object({
 /** Add a match, tournament, camp, clinic or extra training (matchday logistics). */
 sessionRoutes.post("/intramurals/:id/sessions", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
   const id = Number(req.params.id);
   const s = sessionInput.parse(req.body);
   const ref = await requireSee(user, id);
   const isEvent = s.kind === "camp" || s.kind === "clinic" || s.kind === "tournament";
-  if (!can(user, "schedules.edit", ref) && !(isEvent && can(user, "can_manage_virtues_or_events", ref))) {
+  if (isEvent) {
+    if (user.isSuperAdmin) requireAllowed(user, "intramurals.edit");
+    else if (!can(user, "can_manage_virtues_or_events", ref)) {
+      throw new HttpError(403, 'You need the "can_manage_virtues_or_events" permission for this');
+    }
+  } else if (!can(user, "schedules.edit", ref)) {
     throw new HttpError(403, 'You need the "can_edit_schedule" permission for this');
   }
   if (s.endTime <= s.startTime) throw new HttpError(400, "The session must end after it starts");
@@ -153,20 +161,40 @@ const updateInput = sessionInput.partial().extend({
  */
 sessionRoutes.patch("/sessions/:id", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
   const id = Number(req.params.id);
   const current = await one(`SELECT ${SESSION_FIELDS} FROM sessions s WHERE s.id = $1`, [id]);
   if (!current) throw new HttpError(404, "That session does not exist");
   const input = updateInput.parse(req.body);
   const { version, roles, ...rest } = input;
   const touchesSchedule = Object.keys(rest).length > 0;
-  if (touchesSchedule) await requirePermission(user, "schedules.edit", current.intramuralId);
+  const ref = await requireSee(user, current.intramuralId);
+  const effectiveKind = rest.kind ?? current.kind;
+  const isEvent =
+    ["camp", "clinic", "tournament"].includes(effectiveKind) ||
+    ["camp", "clinic", "tournament"].includes(current.kind);
+  if (touchesSchedule) {
+    if (isEvent) {
+      if (user.isSuperAdmin) requireAllowed(user, "intramurals.edit");
+      else if (!can(user, "can_manage_virtues_or_events", ref)) {
+        throw new HttpError(403, 'You need the "can_manage_virtues_or_events" permission for this');
+      }
+    } else {
+      await requirePermission(user, "schedules.edit", current.intramuralId);
+    }
+  }
   if (roles) await requirePermission(user, "roles.assign", current.intramuralId);
-  if (!touchesSchedule && !roles) await requireSee(user, current.intramuralId);
   if (roles) {
     const assigned = new Set(
-      (await query<{ id: number }>(`SELECT user_id AS id FROM user_intramurals WHERE intramural_id = $1`, [current.intramuralId])).map((r) => r.id),
+      (
+        await query<{ id: number }>(
+          `SELECT ui.user_id AS id FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+            WHERE ui.intramural_id = $1 AND u.role IN ('super_admin', 'admin', 'coach') AND u.status = 'active'`,
+          [current.intramuralId],
+        )
+      ).map((r) => r.id),
     );
-    for (const r of roles) if (r.userId && !assigned.has(r.userId)) throw new HttpError(400, "Only coaches of this intramural can take a role");
+    for (const r of roles) if (r.userId && !assigned.has(r.userId)) throw new HttpError(400, "Only active coaches of this intramural can take a role");
   }
   const start = rest.startTime ?? hhmm(current.startTime);
   const end = rest.endTime ?? hhmm(current.endTime);
@@ -207,9 +235,10 @@ sessionRoutes.patch("/sessions/:id", async (req, res) => {
 
 sessionRoutes.delete("/sessions/:id", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
+  requireAllowed(user, "intramurals.edit");
   const s = await one(`SELECT intramural_id AS "intramuralId", kind FROM sessions WHERE id = $1`, [Number(req.params.id)]);
   if (!s) throw new HttpError(404, "That session does not exist");
-  await requirePermission(user, "schedules.edit", s.intramuralId);
   if (s.kind === "training") throw new HttpError(400, "Regular sessions are cancelled, not deleted");
   await query(`DELETE FROM sessions WHERE id = $1`, [Number(req.params.id)]);
   res.json({ ok: true });

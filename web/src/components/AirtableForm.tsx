@@ -23,7 +23,7 @@ export function AirtableForm({ url, schoolName }: { url: string; schoolName: str
             key={embed}
             src={embed}
             title={`${schoolName} registration and M-PESA payment form`}
-            className="block h-[78vh] min-h-[560px] w-full border-0"
+            className="block h-[78dvh] min-h-[560px] w-full border-0"
             loading="lazy"
             onLoad={() => setLoaded(true)}
           />

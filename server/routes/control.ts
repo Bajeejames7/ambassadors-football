@@ -1,12 +1,14 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
-  HttpError, RESTRICTIONS, audit, issuePreviewToken, me, requireAllowed, requirePlayer, requireRealSuperAdmin,
+  HttpError, RESTRICTIONS, allowed, audit, can, issuePreviewToken, me, requireAllowed, requirePlayer, requireRealSuperAdmin,
   requireSuperAdmin, visibleIntramuralIds, type Restriction,
 } from "../auth.js";
+import { config } from "../config.js";
 import { one, query, transaction } from "../db.js";
 import { isDate, today } from "../util.js";
 import { CONFIG_FIELDS, ensureTermFees, paymentCard } from "../lib/termfees.js";
+import { callbackUrl, syncDarajaSettings } from "../lib/mpesa.js";
 
 /** Public: the "Register a Child" link for the parent login page. */
 export const publicControlRoutes = Router();
@@ -61,7 +63,7 @@ controlRoutes.get("/control/privileges", async (req, res) => {
 
 controlRoutes.put("/control/privileges/:userId", async (req, res) => {
   const actor = me(req);
-  requireSuperAdmin(actor);
+  requireRealSuperAdmin(actor);
   const id = Number(req.params.userId);
   const keys = Object.keys(RESTRICTIONS) as [Restriction, ...Restriction[]];
   const { restrictions } = z.object({ restrictions: z.array(z.enum(keys)).max(keys.length) }).parse(req.body);
@@ -144,6 +146,92 @@ controlRoutes.put("/control/payment-config/:intramuralId", async (req, res) => {
   res.json(row);
 });
 
+// ---- M-PESA Daraja API Settings (Admin & Super Admin) -------------------------------------------
+
+async function darajaSummary() {
+  const row = await one<{
+    mode: "mock" | "sandbox" | "production";
+    shortcode: string;
+    consumerKey: string;
+    consumerSecret: string;
+    passkey: string;
+    callbackBaseUrl: string;
+    updatedAt: string;
+  }>(
+    `SELECT mode, shortcode, consumer_key AS "consumerKey", consumer_secret AS "consumerSecret",
+            passkey, callback_base_url AS "callbackBaseUrl", updated_at AS "updatedAt"
+       FROM mpesa_daraja_settings WHERE id = 1`,
+  );
+  const mode = row?.mode ?? config.mpesa.mode;
+  const shortcode = row?.shortcode || config.mpesa.shortcode;
+  const consumerKey = row?.consumerKey || config.mpesa.consumerKey;
+  const hasConsumerKey = Boolean(consumerKey);
+  const hasConsumerSecret = Boolean(row?.consumerSecret || config.mpesa.consumerSecret);
+  const hasPasskey = Boolean(row?.passkey || config.mpesa.passkey);
+  return {
+    mode,
+    shortcode,
+    consumerKey,
+    callbackBaseUrl: row?.callbackBaseUrl ?? "",
+    callbackUrl: callbackUrl(),
+    hasConsumerKey,
+    hasConsumerSecret,
+    hasPasskey,
+    configured: mode === "mock" || Boolean(shortcode && hasConsumerKey && hasConsumerSecret && hasPasskey),
+    updatedAt: row?.updatedAt ?? null,
+  };
+}
+
+controlRoutes.get("/control/daraja", async (req, res) => {
+  requireSuperAdmin(me(req));
+  res.json(await darajaSummary());
+});
+
+const darajaInput = z.object({
+  mode: z.enum(["mock", "sandbox", "production"]),
+  shortcode: z.string().trim().regex(/^\d{0,12}$/, "Shortcode must be digits only").default(""),
+  consumerKey: z.string().trim().max(200).optional(),
+  consumerSecret: z.string().trim().max(200).optional(),
+  passkey: z.string().trim().max(200).optional(),
+  callbackBaseUrl: z
+    .union([z.literal(""), z.url().refine((u) => u.startsWith("https://") || u.startsWith("http://"), "Use an http(s):// URL")])
+    .default(""),
+}).refine(
+  (d) => d.mode !== "production" || !d.callbackBaseUrl || d.callbackBaseUrl.startsWith("https://"),
+  { message: "Production Daraja callbacks must use https://", path: ["callbackBaseUrl"] },
+);
+
+controlRoutes.put("/control/daraja", async (req, res) => {
+  const user = me(req);
+  requireSuperAdmin(user);
+  const d = darajaInput.parse(req.body);
+  await query(
+    `INSERT INTO mpesa_daraja_settings (id, mode, shortcode, consumer_key, consumer_secret, passkey, callback_base_url, updated_by, updated_at)
+     VALUES (1, $1, $2, coalesce($3, ''), coalesce($4, ''), coalesce($5, ''), $6, $7, now())
+     ON CONFLICT (id) DO UPDATE SET
+       mode = EXCLUDED.mode,
+       shortcode = EXCLUDED.shortcode,
+       consumer_key = coalesce($3, mpesa_daraja_settings.consumer_key),
+       consumer_secret = coalesce($4, mpesa_daraja_settings.consumer_secret),
+       passkey = coalesce($5, mpesa_daraja_settings.passkey),
+       callback_base_url = EXCLUDED.callback_base_url,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = now()`,
+    [
+      d.mode,
+      d.shortcode,
+      d.consumerKey ?? null,
+      d.consumerSecret ?? null,
+      d.passkey ?? null,
+      d.callbackBaseUrl.replace(/\/$/, ""),
+      user.id,
+    ],
+  );
+  await syncDarajaSettings();
+  await audit(user.id, "daraja_settings_updated", { mode: d.mode, shortcode: d.shortcode, callbackBaseUrl: d.callbackBaseUrl });
+  res.json(await darajaSummary());
+});
+
 // ---- View as Parent -----------------------------------------------------------------------------
 
 /** A 30-minute, read-only token to open the parent portal exactly as this parent sees it. */
@@ -167,10 +255,16 @@ controlRoutes.post("/creator/parents/:id/preview-token", async (req, res) => {
 controlRoutes.get("/players/:id/overview", async (req, res) => {
   const user = me(req);
   const p = await requirePlayer(user, Number(req.params.id));
-  await ensureTermFees([p.intramuralId]);
+  const canSeePayments =
+    user.role === "parent" ||
+    (user.isSuperAdmin
+      ? allowed(user, "payments.view")
+      : can(user, "can_view_payment_status", p.ref) || can(user, "payments.manage", p.ref));
+  if (canSeePayments) await ensureTermFees([p.intramuralId]);
   const player = await one(
     `SELECT p.id, p.first_name AS "firstName", p.last_name AS "lastName", p.category AS "ageGroup", p.team,
-            i.id AS "intramuralId", i.name AS "intramuralName", i.program_mode AS "programMode", i.teams,
+            i.id AS "intramuralId", i.name AS "intramuralName", i.program_mode AS "programMode",
+            i.has_virtue_teams AS "hasVirtueTeams", i.teams,
             i.location, i.dress_code AS "dressCode", i.categories, i.requirements,
             i.session_weekday AS "sessionWeekday", to_char(i.session_start, 'HH24:MI') AS "sessionStart",
             to_char(i.session_end, 'HH24:MI') AS "sessionEnd",
@@ -213,7 +307,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
            FROM virtue_scores v LEFT JOIN users u ON u.id = v.recorded_by LEFT JOIN sessions s ON s.id = v.session_id
           WHERE v.player_id = $1 AND v.score >= 8
        ) t ORDER BY at DESC LIMIT 60`,
-      [p.id, user.role !== "parent"],
+      [p.id, user.role !== "parent" && !user.isHeadmaster],
     ),
     // Upcoming camps and events at a club.
     query(
@@ -222,7 +316,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
           AND coalesce(s.end_date, s.date) >= $2::date ORDER BY s.date LIMIT 5`,
       [p.intramuralId, today()],
     ),
-    paymentCard(p.id),
+    canSeePayments ? paymentCard(p.id) : Promise.resolve(null),
     query(
       `SELECT id, author_name AS "authorName", author_title AS "authorTitle", audience, title, body, urgent, created_at AS "createdAt"
          FROM team_updates
@@ -231,8 +325,9 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
       [p.intramuralId],
     ),
   ]);
-  const teams = (player.teams as { id: string; name: string; color: string }[]) ?? [];
-  const team = player.programMode === "school" ? teams.find((t) => t.id === player.team || t.name === player.team) ?? null : null;
+  const hasVirtueTeams = Boolean(player.hasVirtueTeams);
+  const teams = hasVirtueTeams ? ((player.teams as { id: string; name: string; color: string }[]) ?? []) : [];
+  const team = hasVirtueTeams ? teams.find((t) => t.id === player.team || t.name === player.team) ?? null : null;
   const counts = attendance.reduce(
     (acc, a) => {
       if (a.status === "present" || a.status === "late") acc.attended += 1;
@@ -244,7 +339,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   );
   const { teams: _t, requirements, airtableFormUrl, location, dressCode, categories, sessionWeekday, sessionStart, sessionEnd, ...rest } = player;
   res.json({
-    player: { ...rest, team: team ?? (player.team ? { id: player.team, name: player.team, color: "#0f2147" } : null) },
+    player: { ...rest, hasVirtueTeams, team },
     coaches: coaches.map((c) => c.name),
     coachDetails: coaches.map((c) => ({
       name: c.name,

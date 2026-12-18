@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import "./styles.css";
-import { AuthProvider, useAuth } from "./lib/auth";
+import { AuthProvider, allowed, useAuth } from "./lib/auth";
 import { queryClient } from "./lib/queries";
 import { BASE } from "./lib/base";
 import { captureInstallPrompt } from "./lib/install";
@@ -14,8 +14,9 @@ usePortalManifest();
 captureInstallPrompt();
 document.documentElement.style.setProperty("--hero-url", `url("${BASE}hero.jpg")`);
 import { Layout } from "./components/Layout";
-import { DeleteAccountInfoPage, LoginPage, PrivacyPage, SignupPage } from "./pages/Auth";
+import { DeleteAccountInfoPage, LoginPage, PrivacyPage } from "./pages/Auth";
 import { ChildRoute, FeesPage, ParentHome } from "./pages/Parent";
+import { HeadmasterHome } from "./pages/Headmaster";
 import { RegisterPage } from "./pages/Register";
 import { ParentPreview } from "./pages/Creator";
 import { WrongDoor } from "./pages/Portal";
@@ -33,13 +34,14 @@ function Routed() {
       <Routes>
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/delete-account" element={<DeleteAccountInfoPage />} />
-        <Route path="/signup" element={<SignupPage />} />
+        <Route path="/signup" element={<Navigate to="/" replace />} />
         <Route path="*" element={<LoginPage />} />
       </Routes>
     );
   }
-  // Two doors: parents live under /parents; staff never use the parent portal.
+  // Two doors: parents live under /parents; staff and headmasters never use the parent portal.
   const parent = me.role === "parent";
+  const headmaster = me.role === "headmaster" || !!me.isHeadmaster;
   if (parent && !IN_PARENT_PORTAL) {
     location.replace(`${PORTAL_PATH}/`);
     return null;
@@ -51,7 +53,7 @@ function Routed() {
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/delete-account" element={<DeleteAccountInfoPage />} />
       <Route element={<Layout />}>
-        <Route index element={parent ? <ParentHome /> : <StaffHome />} />
+        <Route index element={parent ? <ParentHome /> : headmaster ? <HeadmasterHome /> : <StaffHome />} />
         <Route path="schedule" element={<SchedulePage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="account" element={<AccountPage />} />
@@ -62,9 +64,13 @@ function Routed() {
             <Route path="fees" element={<FeesPage />} />
             <Route path="register" element={<RegisterPage />} />
           </>
+        ) : headmaster ? (
+          <>
+            {/* Headmasters strictly only have read-only oversight routes above. */}
+          </>
         ) : (
           <>
-            {/* Parents never get these routes: no school switcher, polls or admin portals. */}
+            {/* Parents and headmasters never get these routes. */}
             <Route path="field" element={<FieldIndex />} />
             <Route path="field/queue" element={<QueuePage />} />
             <Route path="i/:id" element={<IntramuralHub />} />
@@ -72,10 +78,10 @@ function Routed() {
             <Route path="s/:id" element={<SessionPage />} />
             <Route path="s/:id/field" element={<FieldCheckIn />} />
             <Route path="players/:id" element={<PlayerPage />} />
-            {me.isSuperAdmin && <Route path="analytics" element={<AnalyticsPage />} />}
+            {allowed(me, "analytics.view") && <Route path="analytics" element={<AnalyticsPage />} />}
             {me.isSuperAdmin && <Route path="creator" element={<CreatorControl />} />}
             {me.isSuperAdmin && <Route path="creator/:tab" element={<CreatorControl />} />}
-            {me.isSuperAdmin && <Route path="creator/parents/:id/preview" element={<ParentPreview />} />}
+            {allowed(me, "parents.preview") && <Route path="creator/parents/:id/preview" element={<ParentPreview />} />}
           </>
         )}
         <Route path="*" element={<Navigate to="/" replace />} />

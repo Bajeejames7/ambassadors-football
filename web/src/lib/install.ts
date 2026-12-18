@@ -39,7 +39,8 @@ function detect() {
   const android = /android/i.test(ua);
   const standalone =
     window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    ua.includes("AmbassadorsFootballAndroid");
   // Built-in browsers inside other apps can't install web apps.
   const inApp = /FBAN|FBAV|Instagram|Line\/|WhatsApp|; wv\)/i.test(ua);
   const iosNotSafari = ios && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);

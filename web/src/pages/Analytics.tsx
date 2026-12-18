@@ -83,7 +83,7 @@ export function AttendanceAnalytics() {
           <div role="radiogroup" aria-label="Timeframe" className="inline-flex rounded-full bg-page p-1 ring-1 ring-line">
             {(["term", "year"] as const).map((v) => (
               <button key={v} role="radio" aria-checked={view === v} onClick={() => setView(v)}
-                className={`rounded-full px-4 py-2 text-sm font-bold ${view === v ? "bg-navy text-white" : "text-slate"}`}>
+                className={`min-h-11 rounded-full px-4 py-2 text-sm font-bold ${view === v ? "bg-navy text-white" : "text-slate"}`}>
                 {v === "term" ? "Whole term" : "Whole year"}
               </button>
             ))}
@@ -95,7 +95,7 @@ export function AttendanceAnalytics() {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Select label="Program / venue" value={program} onChange={setProgram}>
             <option value="all">All programs</option>
-            <option value="school">Schools · 4 Virtue Teams</option>
+            <option value="school">Schools</option>
             <option value="club">Clubs · camps & events</option>
             {d?.filters.intramurals.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </Select>
@@ -186,7 +186,7 @@ export function AttendanceAnalytics() {
           )}
 
           <div className="sheet">
-            <button className="text-sm font-semibold text-brand" onClick={() => setTable(!table)} aria-expanded={table}>
+            <button className="min-h-11 px-1 text-sm font-semibold text-brand" onClick={() => setTable(!table)} aria-expanded={table}>
               {table ? "Hide the table" : "Show as a table"}
             </button>
             {table && (

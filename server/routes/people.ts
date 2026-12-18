@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { COACH_GRANTABLE, INTRAMURAL_PRIVILEGES, HttpError, audit, authorOf, can, intramuralRef, me, requirePermission, requireSee, requireStaff } from "../auth.js";
+import { COACH_GRANTABLE, INTRAMURAL_PRIVILEGES, HttpError, allowed, audit, authorOf, can, intramuralRef, me, requireAllowed, requirePermission, requireSee, requireStaff } from "../auth.js";
 import { one, query, transaction } from "../db.js";
 import { AGE_GROUPS, normalizeEmail } from "../util.js";
 import { notify } from "../lib/notify.js";
@@ -23,21 +23,21 @@ peopleRoutes.get("/intramurals/:id/people", async (req, res) => {
                         FROM user_permissions up WHERE up.user_id = u.id AND (up.intramural_id IS NULL OR up.intramural_id = $1)
                          AND (up.expires_at IS NULL OR up.expires_at > now())), '[]') AS grants
        FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
-      WHERE ui.intramural_id = $1 AND u.status = 'active' AND u.role <> 'parent'
+      WHERE ui.intramural_id = $1 AND u.status = 'active' AND u.role IN ('super_admin', 'admin', 'coach')
       ORDER BY CASE u.role WHEN 'super_admin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, ui.intramural_role = 'coordinator' DESC, u.name`,
     [id],
   );
-  // Contact details only for people who manage coaches.
-  const ref = await intramuralRef(id);
-  const showContacts = can(user, "roles.assign", ref);
+  // Contact details only for Admins managing coaches.
+  const showContacts = allowed(user, "coaches.manage");
   res.json(staff.map((s) => (showContacts ? s : { ...s, email: undefined, phone: undefined })));
 });
 
-/** Coaches in this intramural's country not yet assigned here (to add them). */
+/** Coaches in this intramural's country not yet assigned here (Admin / Super Admin only). */
 peopleRoutes.get("/intramurals/:id/available-coaches", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  const ref = await requirePermission(user, "roles.assign", id);
+  requireAllowed(user, "coaches.manage");
+  const ref = await requireSee(user, id);
   res.json(
     await query(
       `SELECT u.id, u.name, u.email FROM users u
@@ -52,13 +52,14 @@ peopleRoutes.get("/intramurals/:id/available-coaches", async (req, res) => {
 peopleRoutes.post("/intramurals/:id/coaches", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  const ref = await requirePermission(user, "roles.assign", id);
+  requireAllowed(user, "coaches.manage");
+  const ref = await requireSee(user, id);
   const input = z.object({ userId: z.number().int().optional(), email: z.string().optional() }).parse(req.body);
   const target = input.userId
     ? await one(`SELECT id, role, country_id AS "countryId", name FROM users WHERE id = $1`, [input.userId])
     : await one(`SELECT id, role, country_id AS "countryId", name FROM users WHERE lower(email) = $1`, [normalizeEmail(input.email ?? "")]);
-  if (!target) throw new HttpError(404, "No coach account with that email. Ask them to sign up first.");
-  if (target.role === "parent") throw new HttpError(400, "That is a parent account");
+  if (!target) throw new HttpError(404, "No coach account with that email. Create their account in Creator Control first.");
+  if (target.role === "parent" || target.role === "headmaster") throw new HttpError(400, "Only staff accounts can be assigned as coaches");
   // Country isolation: admins can only bring in coaches from the same country.
   if (!user.isSuperAdmin && target.countryId !== ref.countryId) throw new HttpError(403, "That coach is registered in another country. Ask a Super Admin.");
   const ageGroups = z.array(z.enum(AGE_GROUPS)).max(AGE_GROUPS.length).default([]).parse(req.body?.ageGroups ?? []);
@@ -76,7 +77,8 @@ peopleRoutes.post("/intramurals/:id/coaches", async (req, res) => {
 peopleRoutes.delete("/intramurals/:id/coaches/:userId", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "roles.assign", id);
+  requireAllowed(user, "coaches.manage");
+  await requireSee(user, id);
   const targetId = Number(req.params.userId);
   const target = await one(`SELECT role FROM users WHERE id = $1`, [targetId]);
   if (!target) throw new HttpError(404, "That person does not exist");
@@ -232,11 +234,12 @@ peopleRoutes.post("/parent-links/remove", async (req, res) => {
   res.json({ ok: true });
 });
 
-/** Which age groups a coach works with at this school (empty = all). */
+/** Which age groups a coach works with at this school (empty = all). Admin / Super Admin only. */
 peopleRoutes.put("/intramurals/:id/coaches/:userId/age-groups", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "roles.assign", id);
+  requireAllowed(user, "coaches.manage");
+  await requireSee(user, id);
   const { ageGroups } = z.object({ ageGroups: z.array(z.enum(AGE_GROUPS)).max(AGE_GROUPS.length) }).parse(req.body);
   const row = await one(
     `UPDATE user_intramurals SET age_groups = $3 WHERE user_id = $1 AND intramural_id = $2 RETURNING user_id`,

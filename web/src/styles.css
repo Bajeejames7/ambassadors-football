@@ -6,7 +6,7 @@
   --color-navy: #0f2147;
   --color-navy-2: #1a2f5e;
   --color-brand: #2f5bd3;
-  --color-page: #eef2f7;
+  --color-page: #f4f6f9;
   --color-ink: #0f2147;
   --color-slate: #5b6690;
   --color-line: #d9e0ec;
@@ -69,7 +69,6 @@ body {
     var(--hero-url, none);
   background-size: cover;
   background-position: center;
-  background-attachment: fixed;
 }
 @media (min-width: 768px) {
   .page-photo { left: 240px; }
@@ -94,7 +93,7 @@ body {
 }
 /* Portal headers become frosted glass over the page photo instead of a second photo. */
 .on-photo .photo-navy:not(.fixture) {
-  background-image: linear-gradient(135deg, rgb(15 33 71 / 0.86), rgb(15 33 71 / 0.5));
+  background-image: linear-gradient(135deg, rgba(15, 33, 71, 0.92), rgba(15, 33, 71, 0.78)), var(--photo, none), var(--hero-url, none);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
   backdrop-filter: blur(6px);
 }

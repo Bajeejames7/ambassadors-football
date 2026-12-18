@@ -566,6 +566,55 @@ const migrations: { id: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS team_updates_intramural_idx ON team_updates (intramural_id, created_at DESC);
     `,
   },
+  {
+    id: "006_headmaster_virtues_daraja_isolation",
+    sql: `
+      -- Allow 'headmaster' role on users.
+      DO $$
+      DECLARE
+        con text;
+      BEGIN
+        FOR con IN
+          SELECT conname FROM pg_constraint
+           WHERE conrelid = 'users'::regclass
+             AND contype = 'c'
+             AND pg_get_constraintdef(oid) ILIKE '%role%'
+        LOOP
+          EXECUTE format('ALTER TABLE users DROP CONSTRAINT IF EXISTS %I', con);
+        END LOOP;
+      END $$;
+      ALTER TABLE users ADD CONSTRAINT users_role_check
+        CHECK (role IN ('super_admin', 'admin', 'coach', 'headmaster', 'parent'));
+
+      -- Single-school binding for headmasters.
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS headmaster_intramural_id integer REFERENCES intramurals(id) ON DELETE SET NULL;
+
+      -- Virtue Teams apply strictly to Rafiki Classical.
+      ALTER TABLE intramurals ADD COLUMN IF NOT EXISTS has_virtue_teams boolean NOT NULL DEFAULT false;
+      UPDATE intramurals SET has_virtue_teams = true, program_mode = 'school' WHERE slug = 'rafiki';
+      UPDATE intramurals SET has_virtue_teams = false, teams = '[]'::jsonb WHERE slug <> 'rafiki';
+      UPDATE intramurals SET program_mode = 'school' WHERE slug = 'daniels';
+      UPDATE players SET team = ''
+       WHERE intramural_id IN (SELECT id FROM intramurals WHERE has_virtue_teams = false)
+         AND team <> '';
+      DELETE FROM tally_events
+       WHERE kind = 'virtue_points'
+         AND intramural_id IN (SELECT id FROM intramurals WHERE has_virtue_teams = false);
+
+      -- Singleton M-PESA Daraja configuration editable by Admins / Super Admins.
+      CREATE TABLE IF NOT EXISTS mpesa_daraja_settings (
+        id integer PRIMARY KEY CHECK (id = 1),
+        mode text NOT NULL DEFAULT 'mock' CHECK (mode IN ('mock', 'sandbox', 'production')),
+        shortcode text NOT NULL DEFAULT '',
+        consumer_key text NOT NULL DEFAULT '',
+        consumer_secret text NOT NULL DEFAULT '',
+        passkey text NOT NULL DEFAULT '',
+        callback_base_url text NOT NULL DEFAULT '',
+        updated_by integer REFERENCES users(id) ON DELETE SET NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {

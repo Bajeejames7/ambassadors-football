@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ambassadors Football</string>
+    <string name="app_subtitle">Football &#183; Faith &#183; Future</string>
+    <string name="status_loading">Loading...</string>
+    <string name="status_waking">Waking up the server...\nThis can take up to a minute.</string>
+    <string name="status_offline">Unable to connect to Ambassadors Football.\nCheck your internet connection and try again.</string>
+    <string name="action_retry">Try again</string>
+    <string name="powered_by_footer">Powered by <b>HAZINA TECHNOLOGIES</b></string>
+    <string name="toast_back_again">Press back again to exit</string>
+    <string name="toast_downloading">Downloading report...</string>
+    <string name="toast_download_failed">Unable to start download</string>
+</resources>

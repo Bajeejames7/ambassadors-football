@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
 import { api } from "../lib/api";
 import { useIntramural, type Intramural } from "../lib/queries";
-import { AGE_GROUPS, WEEKDAYS } from "../lib/format";
+import { AGE_GROUPS, hasVirtueTeams, WEEKDAYS } from "../lib/format";
 import { Modal, Notice, Spinner } from "./ui";
 import { Coaches } from "../pages/Admin";
 
@@ -19,6 +19,7 @@ export function EditIntramuralModal({ id, open, onClose }: { id: number; open: b
 
 function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
   const qc = useQueryClient();
+  const virtueEnabled = hasVirtueTeams(i);
   const [f, setF] = useState({
     name: i.name,
     location: i.location,
@@ -29,10 +30,14 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
     termEnd: i.termEnd ?? "",
     categories: i.categories.filter((c) => (AGE_GROUPS as string[]).includes(c)),
     programMode: i.programMode,
-    teams: i.teams.length ? i.teams : [
-      { id: "temperance", name: "Temperance", color: "#2F5BD3" }, { id: "wisdom", name: "Wisdom", color: "#13996B" },
-      { id: "fortitude", name: "Fortitude", color: "#D23B2A" }, { id: "justice", name: "Justice", color: "#C98213" },
-    ],
+    teams: virtueEnabled
+      ? (i.teams.length ? i.teams : [
+          { id: "fortitude", name: "Fortitude", color: "#D23B2A" },
+          { id: "wisdom", name: "Wisdom", color: "#13996B" },
+          { id: "temperance", name: "Temperance", color: "#2F5BD3" },
+          { id: "justice", name: "Justice", color: "#C98213" },
+        ])
+      : [],
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -49,7 +54,7 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
         body: {
           name: f.name, location: f.location, sessionWeekday: Number(f.sessionWeekday), sessionStart: f.sessionStart, sessionEnd: f.sessionEnd,
           termStart: f.termStart || null, termEnd: f.termEnd || null, categories: f.categories, programMode: f.programMode,
-          ...(f.programMode === "school" ? { teams: f.teams } : {}),
+          ...(virtueEnabled && f.programMode === "school" ? { teams: f.teams } : {}),
         },
       });
       await Promise.all([
@@ -66,7 +71,7 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
   };
 
   return (
-    <div className="max-h-[75vh] overflow-y-auto pr-1">
+    <div className="max-h-[75dvh] overflow-y-auto pr-1">
     <form onSubmit={save} className="grid gap-4">
       <div>
         <label className="label" htmlFor="ei-name">Name</label>
@@ -78,21 +83,24 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
       </div>
       <fieldset>
         <legend className="label">Format</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {([["school", "School · 4 Virtue Teams"], ["club", "Club · camps & events"]] as const).map(([v, label]) => (
-            <label key={v} className={`cursor-pointer rounded-xl px-3 py-2.5 text-sm font-semibold ring-1 ${f.programMode === v ? "bg-navy text-white ring-navy" : "bg-white text-ink ring-line"}`}>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {([
+            ["school", virtueEnabled ? "Rafiki Classical · 4 Virtue Teams (Fortitude, Wisdom, Temperance, Justice)" : "School Programme"],
+            ["club", "Club · camps & events"],
+          ] as const).map(([v, label]) => (
+            <label key={v} className={`flex min-h-11 cursor-pointer items-center rounded-xl px-3 py-2.5 text-sm font-semibold ring-1 ${f.programMode === v ? "bg-navy text-white ring-navy" : "bg-white text-ink ring-line"}`}>
               <input type="radio" name="ei-mode" className="sr-only" checked={f.programMode === v} onChange={() => set("programMode", v)} /> {label}
             </label>
           ))}
         </div>
       </fieldset>
-      {f.programMode === "school" && (
+      {virtueEnabled && f.programMode === "school" && (
         <fieldset>
           <legend className="label">Virtue Teams</legend>
           <div className="grid grid-cols-2 gap-2">
             {f.teams.map((t, n) => (
               <div key={t.id} className="flex items-center gap-2">
-                <input type="color" aria-label={`${t.name} colour`} value={t.color} className="h-9 w-9 shrink-0 rounded-lg border border-line"
+                <input type="color" aria-label={`${t.name} colour`} value={t.color} className="h-11 w-11 shrink-0 rounded-lg border border-line"
                   onChange={(e) => set("teams", f.teams.map((x, k) => (k === n ? { ...x, color: e.target.value } : x)))} />
                 <input className="field py-2" aria-label={`Team ${n + 1} name`} value={t.name}
                   onChange={(e) => set("teams", f.teams.map((x, k) => (k === n ? { ...x, name: e.target.value } : x)))} />
@@ -135,7 +143,7 @@ function EditForm({ i, onClose }: { i: Intramural; onClose: () => void }) {
             return (
               <button key={g} type="button" aria-pressed={on}
                 onClick={() => set("categories", on ? f.categories.filter((c) => c !== g) : AGE_GROUPS.filter((a) => a === g || f.categories.includes(a)))}
-                className={`rounded-full px-3 py-1.5 text-sm font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}>
+                className={`min-h-11 rounded-full px-3.5 py-2 text-sm font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}>
                 {g}
               </button>
             );

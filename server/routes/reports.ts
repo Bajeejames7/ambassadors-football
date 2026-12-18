@@ -3,7 +3,7 @@ import PDFDocument from "pdfkit";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HttpError, me, requirePermission } from "../auth.js";
+import { HttpError, coachAgeGroups, me, requirePermission, requireStaff } from "../auth.js";
 import { one, query } from "../db.js";
 import { WEEKDAYS, formatTime12, weekdayOf, addDays } from "../util.js";
 
@@ -23,52 +23,71 @@ const LINE = "#DCE3F2";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LOGO = [path.resolve(here, "../../web/public/logo.jpg"), path.resolve(here, "../../../web/public/logo.jpg"), path.resolve(here, "../web/logo.jpg"), path.resolve(here, "../../web/logo.jpg"), path.resolve(here, "web/logo.jpg")].find(existsSync);
 
-export async function gatherReport(sessionId: number) {
+export async function gatherReport(sessionId: number, ageGroups: string[] | null = null) {
   const s = await one(
     `SELECT s.id, s.date, s.kind, s.title, s.opponent, to_char(s.start_time,'HH24:MI') AS "startTime", to_char(s.end_time,'HH24:MI') AS "endTime",
-            s.location, s.roles, s.cancelled, i.id AS "intramuralId", i.name AS "intramuralName", i.teams, i.availability_options AS options,
+            s.location, s.roles, s.cancelled, i.id AS "intramuralId", i.name AS "intramuralName",
+            i.has_virtue_teams AS "hasVirtueTeams", i.teams, i.availability_options AS options,
             c.name AS country
        FROM sessions s JOIN intramurals i ON i.id = s.intramural_id JOIN countries c ON c.id = i.country_id WHERE s.id = $1`,
     [sessionId],
   );
   if (!s) throw new HttpError(404, "That session does not exist");
+  const hasVirtueTeams = Boolean(s.hasVirtueTeams);
+  if (!hasVirtueTeams) s.teams = [];
+  const scoped = ageGroups ?? [];
   const weekStart = addDays(s.date, -((weekdayOf(s.date) + 6) % 7));
   const [attendance, byCategory, poll, matches, teamPoints, equipment, injuries, awards, virtueStars, mentorship] = await Promise.all([
     one(
       `SELECT count(*) FILTER (WHERE a.status = 'present') AS present, count(*) FILTER (WHERE a.status = 'late') AS late,
               count(*) FILTER (WHERE a.status = 'absent') AS absent, count(*) FILTER (WHERE a.status = 'excused') AS excused,
-              (SELECT count(*) FROM players WHERE intramural_id = $2 AND active) AS roster,
+              (SELECT count(*) FROM players p2 WHERE p2.intramural_id = $2 AND p2.active
+                AND (cardinality($4::text[]) = 0 OR p2.category = ANY($4::text[]))) AS roster,
               count(*) FILTER (WHERE p.source = 'walk_in' AND p.created_at::date = $3) AS "walkIns"
-         FROM attendance a JOIN players p ON p.id = a.player_id WHERE a.session_id = $1`,
-      [sessionId, s.intramuralId, s.date],
+         FROM attendance a JOIN players p ON p.id = a.player_id
+        WHERE a.session_id = $1 AND (cardinality($4::text[]) = 0 OR p.category = ANY($4::text[]))`,
+      [sessionId, s.intramuralId, s.date, scoped],
     ),
     query(
       `SELECT coalesce(nullif(p.category,''),'Unassigned') AS category, count(*) AS roster,
               count(a.*) FILTER (WHERE a.status IN ('present','late')) AS attended
          FROM players p LEFT JOIN attendance a ON a.player_id = p.id AND a.session_id = $1
-        WHERE p.intramural_id = $2 AND p.active GROUP BY 1 ORDER BY 1`,
-      [sessionId, s.intramuralId],
+        WHERE p.intramural_id = $2 AND p.active
+          AND (cardinality($3::text[]) = 0 OR p.category = ANY($3::text[]))
+        GROUP BY 1 ORDER BY 1`,
+      [sessionId, s.intramuralId, scoped],
     ),
     query(`SELECT u.name, v.option_id AS "optionId" FROM availability v JOIN users u ON u.id = v.user_id WHERE v.session_id = $1 ORDER BY u.name`, [sessionId]),
     query(`SELECT team, opponent, points, opponent_points AS "opponentPoints", category, note FROM tally_events WHERE session_id = $1 AND kind = 'match' ORDER BY id`, [sessionId]),
-    query(`SELECT team, kind, sum(points) AS points FROM tally_events WHERE session_id = $1 AND kind IN ('virtue_points','sportsmanship') GROUP BY team, kind ORDER BY 3 DESC`, [sessionId]),
+    query(
+      hasVirtueTeams
+        ? `SELECT team, kind, sum(points) AS points FROM tally_events WHERE session_id = $1 AND kind IN ('virtue_points','sportsmanship') GROUP BY team, kind ORDER BY 3 DESC`
+        : `SELECT team, kind, sum(points) AS points FROM tally_events WHERE session_id = $1 AND kind = 'sportsmanship' GROUP BY team, kind ORDER BY 3 DESC`,
+      [sessionId],
+    ),
     query(`SELECT phase, items, notes FROM equipment_checks WHERE session_id = $1`, [sessionId]),
     query(
       `SELECT p.first_name || ' ' || p.last_name AS name, j.severity, j.body_part AS "bodyPart", j.description, j.action_taken AS "actionTaken",
               j.parent_acknowledged_at IS NOT NULL AS acknowledged
-         FROM injuries j JOIN players p ON p.id = j.player_id WHERE j.session_id = $1 OR (p.intramural_id = $2 AND j.created_at::date = $3)`,
-      [sessionId, s.intramuralId, s.date],
+         FROM injuries j JOIN players p ON p.id = j.player_id
+        WHERE (j.session_id = $1 OR (p.intramural_id = $2 AND j.created_at::date = $3))
+          AND (cardinality($4::text[]) = 0 OR p.category = ANY($4::text[]))`,
+      [sessionId, s.intramuralId, s.date, scoped],
     ),
     query(
       `SELECT p.first_name || ' ' || p.last_name AS name, a.award, a.virtue, a.reason
-         FROM character_awards a JOIN players p ON p.id = a.player_id WHERE a.intramural_id = $1 AND (a.session_id = $2 OR a.week_of = $3)`,
-      [s.intramuralId, sessionId, weekStart],
+         FROM character_awards a JOIN players p ON p.id = a.player_id
+        WHERE a.intramural_id = $1 AND (a.session_id = $2 OR a.week_of = $3)
+          AND (cardinality($4::text[]) = 0 OR p.category = ANY($4::text[]))`,
+      [s.intramuralId, sessionId, weekStart, scoped],
     ),
     query(
       `SELECT p.first_name || ' ' || p.last_name AS name, v.virtue, max(v.score) AS score
-         FROM virtue_scores v JOIN players p ON p.id = v.player_id WHERE v.session_id = $1 AND v.score >= 8
+         FROM virtue_scores v JOIN players p ON p.id = v.player_id
+        WHERE v.session_id = $1 AND v.score >= 8
+          AND (cardinality($2::text[]) = 0 OR p.category = ANY($2::text[]))
         GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 12`,
-      [sessionId],
+      [sessionId, scoped],
     ),
     one(
       `SELECT count(*) AS logs, count(DISTINCT coach_id) AS coaches,
@@ -238,11 +257,12 @@ export function renderReport(data: Awaited<ReturnType<typeof gatherReport>>, gen
 
 reportRoutes.get("/sessions/:id/report.pdf", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
   const sessionId = Number(req.params.id);
   const s = await one(`SELECT intramural_id AS "intramuralId", date FROM sessions WHERE id = $1`, [sessionId]);
   if (!s) throw new HttpError(404, "That session does not exist");
   await requirePermission(user, "reports.generate", s.intramuralId);
-  const data = await gatherReport(sessionId);
+  const data = await gatherReport(sessionId, coachAgeGroups(user, s.intramuralId));
   const doc = renderReport(data, user.name);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="matchday-report-${data.s.intramuralName.replace(/\W+/g, "-").toLowerCase()}-${s.date}.pdf"`);

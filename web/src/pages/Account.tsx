@@ -8,6 +8,9 @@ import { useNotifications } from "../lib/queries";
 import { dateTime12, formatAuthor, PERMISSION_LABELS } from "../lib/format";
 import { Empty, Modal, NameInput, Notice, PageTitle, SectionTitle, Spinner } from "../components/ui";
 import { InstallApp } from "../components/InstallApp";
+import { GlobalFooter } from "../components/GlobalFooter";
+import { asset } from "../lib/base";
+import { cssPhoto } from "../lib/photos";
 
 const ICON: Record<string, typeof Bell> = { injury: HeartPulse, payment: Wallet, schedule: CalendarDays, award: Award, approval: ShieldCheck, privileges: ShieldCheck };
 
@@ -72,7 +75,7 @@ export function AccountPage() {
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api("/me", { method: "PATCH", body: { name, phone, ...(me!.role !== "parent" ? { positionTitle } : {}) } });
+      await api("/me", { method: "PATCH", body: { name, phone, ...(me!.isSuperAdmin ? { positionTitle } : {}) } });
       await refresh();
       setMsg({ tone: "good", text: "Saved.", where: "profile" });
     } catch (err) {
@@ -90,13 +93,22 @@ export function AccountPage() {
     catch (err) { setDeleteError((err as Error).message); }
   };
   const grants = me!.grants.filter((g) => g.permission !== "country.override" || me!.role !== "parent");
-  const roleLabel = me!.role === "super_admin" ? "Super Admin" : me!.role === "admin" ? "Admin" : me!.role === "coach" ? "Coach" : "Parent";
+  const roleLabel =
+    me!.role === "super_admin"
+      ? "Super Admin"
+      : me!.role === "admin"
+        ? "Admin"
+        : me!.role === "coach"
+          ? "Coach"
+          : me!.role === "headmaster"
+            ? "Headmaster"
+            : "Parent";
   return (
     <>
       <PageTitle banner title="Account" sub={`${me!.positionTitle ? `${me!.positionTitle} (${roleLabel})` : roleLabel} · ${me!.email}`} />
       <form onSubmit={saveProfile} className="sheet grid gap-3">
         <div><label className="label" htmlFor="an">Name</label><NameInput id="an" value={name} onChange={setName} required /></div>
-        {me!.role !== "parent" && (
+        {me!.isSuperAdmin && (
           <div>
             <label className="label" htmlFor="apt">Position / team title</label>
             <input id="apt" className="field" placeholder="e.g. Human Resource, Head Coach, Intramural Coordinator" value={positionTitle} onChange={(e) => setPositionTitle(e.target.value)} />
@@ -152,20 +164,42 @@ export function ChooseOwnPassword() {
   const [pw, setPw] = useState({ current: "", next: "" });
   const [error, setError] = useState("");
   return (
-    <div className="mx-auto max-w-md px-5 py-12">
-      <h1 className="display text-[2.4rem] text-navy">Choose your password</h1>
-      <p className="mt-2 text-slate">You signed in with a temporary password. Choose your own to continue.</p>
-      <form className="sheet mt-6 grid gap-3" onSubmit={async (e) => {
-        e.preventDefault();
-        try { const r = await api<{ token: string }>("/me/password", { method: "POST", body: pw }); setToken(r.token); await refresh(); }
-        catch (err) { setError((err as Error).message); }
-      }}>
-        <div><label className="label" htmlFor="tc">Temporary password</label><input id="tc" type="password" className="field" required value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></div>
-        <div><label className="label" htmlFor="tn">New password</label><input id="tn" type="password" className="field" minLength={8} required value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></div>
-        {error && <Notice tone="bad">{error}</Notice>}
-        <button className="btn-primary">Save and continue</button>
-        <button type="button" className="btn-ghost" onClick={() => void signOut()}>Sign out</button>
-      </form>
+    <div
+      className="relative flex min-h-[100dvh] flex-col overflow-x-clip text-white"
+      style={{ paddingTop: "env(safe-area-inset-top)" }}
+    >
+      <div
+        aria-hidden
+        className="fixed inset-0 -z-10 bg-navy bg-cover bg-center"
+        style={{
+          backgroundImage: `linear-gradient(135deg, rgba(15, 33, 71, 0.92), rgba(15, 33, 71, 0.78)), ${cssPhoto("kidsPlaying")}, var(--hero-url, none)`,
+        }}
+      />
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-8 sm:px-5">
+        <img src={asset("logo.jpg")} alt="" className="h-14 w-14 rounded-xl" />
+        <h1 className="display mt-5 text-[2.4rem]">Choose your password</h1>
+        <p className="mt-2 text-[15px] text-white/80">You signed in with a temporary password. Choose your own to continue.</p>
+        <form
+          className="mt-6 grid gap-3 rounded-[26px] bg-white p-5 text-ink"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const r = await api<{ token: string }>("/me/password", { method: "POST", body: pw });
+              setToken(r.token);
+              await refresh();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }}
+        >
+          <div><label className="label" htmlFor="tc">Temporary password</label><input id="tc" type="password" className="field" required value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></div>
+          <div><label className="label" htmlFor="tn">New password</label><input id="tn" type="password" className="field" minLength={8} required value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></div>
+          {error && <Notice tone="bad">{error}</Notice>}
+          <button className="btn-primary h-12">Save and continue</button>
+          <button type="button" className="btn-ghost h-11" onClick={() => void signOut()}>Sign out</button>
+        </form>
+      </div>
+      <GlobalFooter tone="dark" className="mt-auto pb-[calc(1rem+env(safe-area-inset-bottom))]" />
     </div>
   );
 }

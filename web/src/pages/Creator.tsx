@@ -6,11 +6,11 @@ import { openPreview, PORTAL_URL } from "../lib/portal";
 import { PaymentConfiguration, PrivilegeControl } from "./Control";
 import { api } from "../lib/api";
 import { allowed, useAuth } from "../lib/auth";
-import { AGE_GROUPS, INTRAMURAL_PRIVILEGE_META, dateTime12, formatAuthor, money, WEEKDAYS } from "../lib/format";
+import { AGE_GROUPS, dateTime12, formatAuthor, money, privilegeMetaFor, WEEKDAYS } from "../lib/format";
 import { Empty, ErrorNote, Modal, NameInput, Notice, PageTitle, Spinner, Tabs } from "../components/ui";
 import { ChildDashboard, type Child } from "./Parent";
 
-const ROLE_LABEL: Record<string, string> = { super_admin: "Super Admin", admin: "Admin", coach: "Coach", parent: "Parent" };
+const ROLE_LABEL: Record<string, string> = { super_admin: "Super Admin", admin: "Admin", coach: "Coach", headmaster: "Headmaster", parent: "Parent" };
 type Tab = "staff" | "parents" | "payments" | "privileges" | "places" | "impact" | "audit";
 
 /**
@@ -27,7 +27,7 @@ export function CreatorControl() {
     allowed(me, "coaches.manage") && { id: "staff", label: "Staff & Coaches" },
     (allowed(me, "parents.manage") || allowed(me, "parents.preview")) && { id: "parents", label: "Parents" },
     { id: "payments", label: "Payments & registration" },
-    me.isSuperAdmin && { id: "privileges", label: "Privilege Control" },
+    me.isRealSuperAdmin && { id: "privileges", label: "Privilege Control" },
     allowed(me, "intramurals.edit") && { id: "places", label: "Countries & schools" },
     { id: "impact", label: "Impact" },
     { id: "audit", label: "Activity log" },
@@ -75,7 +75,13 @@ function Staff() {
       <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line"><ShieldCheck className="mr-1 inline h-4 w-4" /> Admins and Super Admins share identical, full-system control across every school, club, user and payment setting.</p>
       <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
         <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate" aria-hidden /><input className="field pl-10" placeholder="Search name, title, email or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search staff" /></div>
-        <select className="field" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role"><option value="">All roles</option><option value="super_admin">Super Admin</option><option value="admin">Admin</option><option value="coach">Coach</option></select>
+        <select className="field" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role">
+          <option value="">All roles</option>
+          <option value="super_admin">Super Admin</option>
+          <option value="admin">Admin</option>
+          <option value="coach">Coach</option>
+          <option value="headmaster">Headmaster</option>
+        </select>
         <button className="btn-primary" onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" /> Add a person</button>
       </div>
       <ul className="sheet divide-y divide-line py-1">
@@ -91,10 +97,14 @@ function Staff() {
                   {u.email}
                   {u.role === "coach" && u.assignments.length > 0 && ` · ${u.assignments.map((a: any) => `${names.get(a.intramuralId) ?? "?"} (${a.intramuralRole === "coordinator" ? "Coord" : "Coach"}${a.ageGroups.length ? `, ${a.ageGroups.join("/")}` : ""})`).join(", ")}`}
                   {u.role === "coach" && u.assignments.length === 0 && " · not assigned yet"}
+                  {u.role === "headmaster" && (() => {
+                    const hmId = u.headmasterIntramuralId ?? u.assignments?.[0]?.intramuralId ?? u.intramurals?.[0];
+                    return hmId ? ` · ${names.get(hmId) ?? "School"} (Read-only)` : " · no school assigned";
+                  })()}
                 </p>
               </div>
               {u.status !== "active" && <span className={`chip ${u.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{u.status}</span>}
-              <span className={`chip shrink-0 ${u.role === "super_admin" ? "bg-navy text-white" : u.role === "admin" ? "bg-brand/10 text-brand" : "bg-page text-slate"}`}>{ROLE_LABEL[u.role]}</span>
+              <span className={`chip shrink-0 ${u.role === "super_admin" ? "bg-navy text-white" : u.role === "admin" ? "bg-brand/10 text-brand" : u.role === "headmaster" ? "bg-good/15 text-good" : "bg-page text-slate"}`}>{ROLE_LABEL[u.role]}</span>
             </button>
           </li>
         ))}
@@ -156,7 +166,7 @@ export function AssignmentPicker({ value, onChange, intramurals }: {
                       key={r}
                       aria-pressed={a.intramuralRole === r}
                       onClick={() => patch(i.id, { intramuralRole: r })}
-                      className={`min-h-9 rounded-full px-3 py-1 text-xs font-bold ring-1 ${a.intramuralRole === r ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
+                      className={`min-h-11 rounded-full px-3.5 py-2 text-xs font-bold ring-1 ${a.intramuralRole === r ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
                     >
                       {r === "coordinator" ? "Coordinator" : "Coach"}
                     </button>
@@ -173,7 +183,7 @@ export function AssignmentPicker({ value, onChange, intramurals }: {
                           key={g}
                           aria-pressed={on}
                           onClick={() => patch(i.id, { ageGroups: on ? a.ageGroups.filter((y) => y !== g) : [...a.ageGroups, g] })}
-                          className={`min-h-9 rounded-full px-3 py-1 text-xs font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
+                          className={`min-h-11 rounded-full px-3.5 py-2 text-xs font-bold ring-1 ${on ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line"}`}
                         >
                           {g}
                         </button>
@@ -184,10 +194,10 @@ export function AssignmentPicker({ value, onChange, intramurals }: {
                 <div>
                   <p className="mb-1.5 text-xs font-semibold text-slate">Granular privileges in {i.shortCode || i.name}:</p>
                   <div className="grid gap-1.5">
-                    {INTRAMURAL_PRIVILEGE_META.map((perm) => {
+                    {privilegeMetaFor(i).map((perm) => {
                       const on = (a.privileges ?? []).includes(perm.key);
                       return (
-                        <label key={perm.key} className="flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg bg-white/80 px-2.5 py-2 text-sm ring-1 ring-line/60">
+                        <label key={perm.key} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg bg-white/80 px-2.5 py-2.5 text-sm ring-1 ring-line/60">
                           <input
                             type="checkbox"
                             className="mt-0.5 h-4 w-4 shrink-0"
@@ -227,6 +237,9 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
   const [role, setRole] = useState(user.role);
   const [status, setStatus] = useState(user.status);
   const [countryId, setCountryId] = useState(user.countryId ?? 0);
+  const [headmasterIntramuralId, setHeadmasterIntramuralId] = useState<number>(
+    user.headmasterIntramuralId ?? user.assignments?.[0]?.intramuralId ?? user.intramurals?.[0] ?? 0,
+  );
   const [assignments, setAssignments] = useState<StaffAssignment[]>(
     (user.assignments ?? []).map((a: any) => ({
       intramuralId: a.intramuralId,
@@ -239,6 +252,10 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const self = user.id === me!.id;
   const save = async () => {
+    if (role === "headmaster" && !headmasterIntramuralId) {
+      setError("Select the single school this Headmaster oversees.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -248,6 +265,7 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
       if (role !== user.role) patchBody.role = role;
       if (status !== user.status) patchBody.status = status;
       if (countryId && countryId !== user.countryId) patchBody.countryId = countryId;
+      if (role === "headmaster") patchBody.headmasterIntramuralId = headmasterIntramuralId;
       if (Object.keys(patchBody).length > 0) {
         await api(`/creator/users/${user.id}`, { method: "PATCH", body: patchBody });
       }
@@ -282,7 +300,10 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div><label className="label" htmlFor="ur">Role</label>
             <select id="ur" className="field" value={role} disabled={user.isCreator || self} onChange={(e) => setRole(e.target.value)}>
-              <option value="super_admin">Super Admin</option><option value="admin">Admin</option><option value="coach">Coach</option>
+              <option value="super_admin">Super Admin</option>
+              <option value="admin">Admin</option>
+              <option value="coach">Coach</option>
+              <option value="headmaster">Headmaster</option>
             </select>
           </div>
           <div><label className="label" htmlFor="us">Status</label>
@@ -302,6 +323,23 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
             <p className="mb-2 text-xs text-slate">Unassigned intramurals are strictly hidden from this user's Home, Schedule, Field, and Players views.</p>
             <AssignmentPicker value={assignments} onChange={setAssignments} intramurals={intramurals.data ?? []} />
           </fieldset>
+        ) : role === "headmaster" ? (
+          <div>
+            <label className="label" htmlFor="uhm">Assigned school (required)</label>
+            <select
+              id="uhm"
+              className="field"
+              required
+              value={headmasterIntramuralId}
+              onChange={(e) => setHeadmasterIntramuralId(Number(e.target.value))}
+            >
+              <option value={0}>Choose a single school…</option>
+              {(intramurals.data ?? []).map((i) => (
+                <option key={i.id} value={i.id}>{i.name} ({i.countryName})</option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one school only.</p>
+          </div>
         ) : (
           <p className="rounded-xl bg-page p-3 text-sm text-slate">{ROLE_LABEL[role]}s share equal, full-system access across all schools and clubs.</p>
         )}
@@ -353,7 +391,7 @@ function TempPassword({ userId, name }: { userId: number; name: string }) {
 function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; onClose: () => void; onSaved: () => void }) {
   const countries = useCountries();
   const intramurals = useAllIntramurals();
-  const [f, setF] = useState({ name: "", positionTitle: "", email: "", phone: "", role: "coach", countryId: 0, password: "" });
+  const [f, setF] = useState({ name: "", positionTitle: "", email: "", phone: "", role: "coach", countryId: 0, password: "", headmasterIntramuralId: 0 });
   const [assignments, setAssignments] = useState<StaffAssignment[]>([]);
   const [parentIntramurals, setParentIntramurals] = useState<number[]>([]);
   const [children, setChildren] = useState<number[]>([]);
@@ -362,6 +400,10 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    if (kind === "staff" && f.role === "headmaster" && !f.headmasterIntramuralId) {
+      setError("Select the single school this Headmaster oversees.");
+      return;
+    }
     try {
       const countryId = f.countryId || countries.data?.[0]?.id;
       if (kind === "parent") {
@@ -382,6 +424,7 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
             countryId,
             password: f.password || undefined,
             assignments: f.role === "coach" ? assignments : undefined,
+            headmasterIntramuralId: f.role === "headmaster" ? f.headmasterIntramuralId : undefined,
           },
         });
         setResult(r.temporaryPassword);
@@ -414,7 +457,12 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {kind === "staff" && (
               <div><label className="label" htmlFor="crole">Role</label>
-                <select id="crole" className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="coach">Coach / Coordinator</option><option value="admin">Admin</option><option value="super_admin">Super Admin</option></select>
+                <select id="crole" className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
+                  <option value="coach">Coach / Coordinator</option>
+                  <option value="headmaster">Headmaster (Read-Only School)</option>
+                  <option value="admin">Admin</option>
+                  <option value="super_admin">Super Admin</option>
+                </select>
               </div>
             )}
             <div><label className="label" htmlFor="ccountry">Country</label>
@@ -426,6 +474,24 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
               <legend className="label">Intramural Access & Privileges</legend>
               <AssignmentPicker value={assignments} onChange={setAssignments} intramurals={intramurals.data ?? []} />
             </fieldset>
+          )}
+          {kind === "staff" && f.role === "headmaster" && (
+            <div>
+              <label className="label" htmlFor="chm">Assigned school (required)</label>
+              <select
+                id="chm"
+                className="field"
+                required
+                value={f.headmasterIntramuralId}
+                onChange={(e) => setF({ ...f, headmasterIntramuralId: Number(e.target.value) })}
+              >
+                <option value={0}>Choose a single school…</option>
+                {(intramurals.data ?? []).map((i) => (
+                  <option key={i.id} value={i.id}>{i.name} ({i.countryName})</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one school only.</p>
+            </div>
           )}
           {kind === "parent" && (
             <>
@@ -501,8 +567,8 @@ function Parents() {
         <p className="text-sm text-slate">Parents sign in here, separately from coaches and admins. Share this link with them.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-lg bg-page px-3 py-2 text-sm">{PORTAL_URL}</code>
-          <button className="btn-ghost min-h-10" onClick={copy}><Copy className="h-4 w-4" /> {copied ? "Copied" : "Copy"}</button>
-          <a className="btn-ghost min-h-10" href={`${PORTAL_URL}/`} target="_blank" rel="noopener">Open</a>
+          <button className="btn-ghost min-h-11" onClick={copy}><Copy className="h-4 w-4" /> {copied ? "Copied" : "Copy"}</button>
+          <a className="btn-ghost min-h-11" href={`${PORTAL_URL}/`} target="_blank" rel="noopener">Open</a>
         </div>
         {canPreview && <p className="mt-2 text-sm text-slate">To see exactly what one parent sees, choose View as parent next to their name. It opens their portal read-only in a new tab for 30 minutes.</p>}
         {previewError && <Notice tone="bad">{previewError}</Notice>}
@@ -511,7 +577,7 @@ function Parents() {
         <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate" aria-hidden /><input className="field pl-10" placeholder="Search parent or child" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search parents" /></div>
         {canManage && <button className="btn-primary" onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" /> Add a parent</button>}
       </div>
-      {list.length === 0 ? <Empty>No parents yet. Add one, or they can sign up themselves.</Empty> : (
+      {list.length === 0 ? <Empty>No parents yet. Add one above to provision their account and link their children.</Empty> : (
         <ul className="grid gap-2">
           {list.map((p) => (
             <li key={p.id} className="sheet">
@@ -524,7 +590,7 @@ function Parents() {
                   </p>
                 </button>
                 {canPreview && (
-                  <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-9 shrink-0 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
+                  <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-11 shrink-0 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
                 )}
               </div>
             </li>
@@ -549,7 +615,7 @@ function ChildPicker({ value, onChange }: { value: number[]; onChange: (v: numbe
       {value.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1">
           {value.map((id) => (
-            <button type="button" key={id} onClick={() => onChange(value.filter((x) => x !== id))} className="chip bg-navy py-1 text-white">
+            <button type="button" key={id} onClick={() => onChange(value.filter((x) => x !== id))} className="chip min-h-11 rounded-full bg-navy px-3 py-1.5 text-white">
               {names.get(id)?.name ?? `Player ${id}`} ✕
             </button>
           ))}
@@ -718,8 +784,8 @@ function Places() {
         {(countries.data ?? []).map((ct) => (
           <li key={ct.id} className="flex flex-wrap items-center gap-3 py-2.5">
             <span className="flex-1 font-bold text-navy">{ct.name} <span className="text-sm font-normal text-slate">{ct.code} · {ct.currency} · {ct.timeZone} · {ct.phonePrefix}</span></span>
-            <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={ct.mpesa} onChange={() => toggle(ct, "mpesa")} /> M-PESA</label>
-            <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={ct.active} onChange={() => toggle(ct, "active")} /> Open for sign-up</label>
+            <label className="flex min-h-11 items-center gap-1.5 text-sm"><input type="checkbox" className="h-4 w-4" checked={ct.mpesa} onChange={() => toggle(ct, "mpesa")} /> M-PESA</label>
+            <label className="flex min-h-11 items-center gap-1.5 text-sm"><input type="checkbox" className="h-4 w-4" checked={ct.active} onChange={() => toggle(ct, "active")} /> Active</label>
           </li>
         ))}
       </ul>

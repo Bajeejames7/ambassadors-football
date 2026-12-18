@@ -57,6 +57,19 @@ function field(cfg: AirtableConfig, key: string): string {
   return cfg.fieldMap[key] ?? "";
 }
 
+/** Sanitize Airtable field names before interpolating into `{Field}` formulas. */
+function safeFormulaField(name: string): string {
+  return name.replace(/[{}]/g, "").trim();
+}
+
+/** Normalize age-group strings from Airtable ("Under 9", "u9", "U 11") -> "U9", "U11". */
+export function normalizeCategory(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const m = trimmed.match(/^(?:under|u)\s*(\d{1,2})$/i);
+  return m ? `U${m[1]}` : trimmed;
+}
+
 export function mapRecord(cfg: AirtableConfig, rec: { id: string; fields: Record<string, unknown> }): AirtablePlayer {
   const get = (key: string) => {
     const f = field(cfg, key);
@@ -75,7 +88,7 @@ export function mapRecord(cfg: AirtableConfig, rec: { id: string; fields: Record
     recordId: rec.id,
     firstName,
     lastName,
-    category: get("category"),
+    category: normalizeCategory(get("category")),
     guardianName: get("guardianName"),
     guardianEmail: get("guardianEmail"),
     guardianPhone: get("guardianPhone"),
@@ -86,6 +99,7 @@ export function mapRecord(cfg: AirtableConfig, rec: { id: string; fields: Record
 async function airtableFetch(cfg: AirtableConfig, path: string, init: RequestInit = {}) {
   const res = await fetch(`https://api.airtable.com/v0/${cfg.baseId}/${encodeURIComponent(cfg.tableName)}${path}`, {
     ...init,
+    signal: AbortSignal.timeout(15_000),
     headers: { Authorization: `Bearer ${token(cfg)}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
   const body = (await res.json().catch(() => ({}))) as any;
@@ -96,7 +110,9 @@ async function airtableFetch(cfg: AirtableConfig, path: string, init: RequestIni
 /** Instant player search by name in the intramural's base. */
 export async function searchPlayers(intramuralId: number, q: string): Promise<AirtablePlayer[]> {
   const cfg = await loadConfig(intramuralId);
-  const nameFields = [field(cfg, "name"), field(cfg, "firstName"), field(cfg, "lastName")].filter(Boolean);
+  const nameFields = [field(cfg, "name"), field(cfg, "firstName"), field(cfg, "lastName")]
+    .map(safeFormulaField)
+    .filter(Boolean);
   if (!nameFields.length) throw new HttpError(400, "Tell the app which Airtable field holds the player's name (Setup → Airtable)");
   const haystack = nameFields.map((f) => `{${f}}`).join(` & " " & `);
   const params = new URLSearchParams({ maxRecords: "20", filterByFormula: `SEARCH(LOWER(${lit(q)}), LOWER(${haystack} & ""))` });

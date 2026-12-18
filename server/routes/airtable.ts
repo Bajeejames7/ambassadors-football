@@ -1,10 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
-import { me, requirePermission, requireStaff } from "../auth.js";
+import { HttpError, canAccessAgeGroup, me, requirePermission, requireStaff } from "../auth.js";
 import { one } from "../db.js";
 import { getRecord, searchPlayers } from "../lib/airtable.js";
 import { registerPlayer } from "../lib/field.js";
-import { HttpError } from "../auth.js";
 
 export const airtableRoutes = Router();
 
@@ -19,7 +18,7 @@ airtableRoutes.get("/intramurals/:id/airtable/search", async (req, res) => {
     res.json([]);
     return;
   }
-  const results = await searchPlayers(id, q.slice(0, 60));
+  const results = (await searchPlayers(id, q.slice(0, 60))).filter((r) => canAccessAgeGroup(user, id, r.category));
   // Mark which ones are already in the app.
   const out = [];
   for (const r of results) {
@@ -32,6 +31,7 @@ airtableRoutes.get("/intramurals/:id/airtable/search", async (req, res) => {
 /** Bring an Airtable registration into the app's roster. */
 airtableRoutes.post("/intramurals/:id/airtable/import", async (req, res) => {
   const user = me(req);
+  requireStaff(user);
   const id = Number(req.params.id);
   await requirePermission(user, "players.register", id);
   const { recordId } = z.object({ recordId: z.string() }).parse(req.body);
@@ -42,6 +42,9 @@ airtableRoutes.post("/intramurals/:id/airtable/import", async (req, res) => {
   }
   const r = await getRecord(id, recordId);
   if (!r.firstName) throw new HttpError(400, "That Airtable record has no name");
+  if (!canAccessAgeGroup(user, id, r.category)) {
+    throw new HttpError(403, "You can only import players in your assigned age groups");
+  }
   const result = await registerPlayer(user, {
     intramuralId: id, firstName: r.firstName, lastName: r.lastName, dateOfBirth: r.dateOfBirth, category: r.category, team: "",
     guardianName: r.guardianName, guardianEmail: r.guardianEmail, guardianPhone: r.guardianPhone, medicalNotes: "", walkIn: false,

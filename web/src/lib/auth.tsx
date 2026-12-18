@@ -3,7 +3,7 @@ import { api, getStoredMe, getToken, onSignedOut, setStoredMe, setToken } from "
 import { clearOfflineData } from "./offline";
 import { endPreview, inPreview } from "./portal";
 
-export type Role = "super_admin" | "admin" | "coach" | "parent";
+export type Role = "super_admin" | "admin" | "coach" | "headmaster" | "parent";
 
 export type Restriction =
   | "intramurals.edit" | "payments.view" | "coaches.manage" | "parents.manage" | "players.register"
@@ -25,6 +25,9 @@ export interface Me {
   isSuperAdmin: boolean;
   /** The real Super Admin (not an Admin with equal powers). */
   isRealSuperAdmin: boolean;
+  isHeadmaster?: boolean;
+  headmasterIntramuralId?: number | null;
+  ageGroupsByIntramural?: Record<number, string[]>;
   /** Powers a Super Admin has switched off for this Admin. */
   restrictions: Restriction[];
   /** Set while a Super Admin previews this parent's portal. */
@@ -84,4 +87,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export const useAuth = () => useContext(Ctx);
 
-export const isStaff = (me: Me | null) => !!me && me.role !== "parent";
+export const isStaff = (me: Me | null) =>
+  !!me && (me.role === "super_admin" || me.role === "admin" || me.role === "coach");

@@ -1,4 +1,5 @@
-import { config } from "../config.js";
+import { config, type MpesaMode } from "../config.js";
+import { one } from "../db.js";
 
 /**
  * Safaricom Daraja: Lipa Na M-PESA Online (STK Push).
@@ -13,6 +14,7 @@ import { config } from "../config.js";
  */
 
 const BASE = { sandbox: "https://sandbox.safaricom.co.ke", production: "https://api.safaricom.co.ke" } as const;
+const FETCH_TIMEOUT_MS = 15_000;
 
 export interface StkPushResult {
   merchantRequestId: string;
@@ -28,7 +30,72 @@ export interface StkCallback {
   CallbackMetadata?: { Item: { Name: string; Value?: string | number }[] };
 }
 
+export interface DarajaRow {
+  mode: MpesaMode;
+  shortcode: string;
+  consumerKey: string;
+  consumerSecret: string;
+  passkey: string;
+  callbackBaseUrl: string;
+  updatedAt: string | null;
+}
+
+let baseDefaults: {
+  mode: MpesaMode;
+  shortcode: string;
+  consumerKey: string;
+  consumerSecret: string;
+  passkey: string;
+} | null = null;
+
+function captureBaseDefaults() {
+  if (!baseDefaults) {
+    baseDefaults = {
+      mode: config.mpesa.mode,
+      shortcode: config.mpesa.shortcode,
+      consumerKey: config.mpesa.consumerKey,
+      consumerSecret: config.mpesa.consumerSecret,
+      passkey: config.mpesa.passkey,
+    };
+  }
+  return baseDefaults;
+}
+
+let callbackBaseOverride = "";
 let cachedToken: { token: string; expires: number } | null = null;
+
+export function clearMpesaTokenCache(): void {
+  cachedToken = null;
+}
+
+/** Applies DB-backed Daraja overrides (mpesa_daraja_settings id=1) and resets the OAuth cache. */
+export async function applyDarajaOverrides(): Promise<void> {
+  const defaults = captureBaseDefaults();
+  const row = await one<DarajaRow>(
+    `SELECT mode, shortcode, consumer_key AS "consumerKey", consumer_secret AS "consumerSecret",
+            passkey, callback_base_url AS "callbackBaseUrl", updated_at AS "updatedAt"
+       FROM mpesa_daraja_settings WHERE id = 1`,
+  );
+  if (row) {
+    config.mpesa.mode = row.mode;
+    config.mpesa.shortcode = row.shortcode || defaults.shortcode;
+    config.mpesa.consumerKey = row.consumerKey || defaults.consumerKey;
+    config.mpesa.consumerSecret = row.consumerSecret || defaults.consumerSecret;
+    config.mpesa.passkey = row.passkey || defaults.passkey;
+    callbackBaseOverride = (row.callbackBaseUrl || "").replace(/\/$/, "");
+  } else {
+    config.mpesa.mode = defaults.mode;
+    config.mpesa.shortcode = defaults.shortcode;
+    config.mpesa.consumerKey = defaults.consumerKey;
+    config.mpesa.consumerSecret = defaults.consumerSecret;
+    config.mpesa.passkey = defaults.passkey;
+    callbackBaseOverride = "";
+  }
+  cachedToken = null;
+}
+
+export const loadDarajaFromDb = applyDarajaOverrides;
+export const syncDarajaSettings = applyDarajaOverrides;
 
 function baseUrl(): string {
   if (config.mpesa.mode === "mock") throw new Error("mock mode makes no Daraja calls");
@@ -41,6 +108,7 @@ async function accessToken(): Promise<string> {
   if (!consumerKey || !consumerSecret) throw new Error("MPESA_CONSUMER_KEY and MPESA_CONSUMER_SECRET must be set");
   const res = await fetch(`${baseUrl()}/oauth/v1/generate?grant_type=client_credentials`, {
     headers: { Authorization: `Basic ${Buffer.from(`${consumerKey}:${consumerSecret}`).toString("base64")}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Daraja auth failed (${res.status})`);
   const body = (await res.json()) as { access_token: string; expires_in: string };
@@ -63,7 +131,8 @@ function password(timestamp: string): string {
 }
 
 export function callbackUrl(): string {
-  return `${config.publicUrl}/api/mpesa/callback/${config.mpesa.callbackSecret}`;
+  const base = callbackBaseOverride || config.publicUrl;
+  return `${base}/api/mpesa/callback/${config.mpesa.callbackSecret}`;
 }
 
 /** Hook for mock mode: how a simulated callback is delivered (set by the payments module). */
@@ -72,7 +141,15 @@ export function onMockCallback(fn: (cb: StkCallback) => Promise<void>): void {
   mockDeliver = fn;
 }
 
-export async function stkPush(input: { phone: string; amount: number; accountReference: string; description: string }): Promise<StkPushResult> {
+export async function stkPush(input: {
+  phone: string;
+  amount: number;
+  accountReference: string;
+  description: string;
+  method?: "paybill" | "till";
+  paybill?: string;
+  till?: string;
+}): Promise<StkPushResult> {
   if (config.mpesa.mode === "mock") {
     const id = `ws_CO_MOCK_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const merchant = `MOCK-${Math.random().toString(36).slice(2, 10)}`;
@@ -99,17 +176,23 @@ export async function stkPush(input: { phone: string; amount: number; accountRef
   }
 
   const timestamp = darajaTimestamp();
+  const isTill = input.method === "till" && Boolean(input.till);
+  const transactionType = isTill ? "CustomerBuyGoodsOnline" : "CustomerPayBillOnline";
+  // For Paybill STK Push, Daraja expects BusinessShortCode and PartyB to match the signed shortcode.
+  // For BuyGoods (Till), BusinessShortCode is the head-office/store shortcode and PartyB is the Till number.
+  const partyB = isTill ? input.till! : config.mpesa.shortcode;
   const res = await fetch(`${baseUrl()}/mpesa/stkpush/v1/processrequest`, {
     method: "POST",
     headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({
       BusinessShortCode: config.mpesa.shortcode,
       Password: password(timestamp),
       Timestamp: timestamp,
-      TransactionType: "CustomerPayBillOnline",
+      TransactionType: transactionType,
       Amount: Math.round(input.amount),
       PartyA: input.phone,
-      PartyB: config.mpesa.shortcode,
+      PartyB: partyB,
       PhoneNumber: input.phone,
       CallBackURL: callbackUrl(),
       AccountReference: input.accountReference.slice(0, 12),
@@ -130,6 +213,7 @@ export async function stkQuery(checkoutRequestId: string): Promise<{ resultCode:
   const res = await fetch(`${baseUrl()}/mpesa/stkpushquery/v1/query`, {
     method: "POST",
     headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({ BusinessShortCode: config.mpesa.shortcode, Password: password(timestamp), Timestamp: timestamp, CheckoutRequestID: checkoutRequestId }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, string>;

@@ -6,6 +6,7 @@ import { useOffline } from "../lib/offline";
 import { useNotifications } from "../lib/queries";
 import { Parent3D } from "./Parent3D";
 import { InstallApp } from "./InstallApp";
+import { GlobalFooter } from "./GlobalFooter";
 import { useLocation } from "react-router-dom";
 import type { CSSProperties } from "react";
 import { cssPhoto, photoForPath } from "../lib/photos";
@@ -17,6 +18,14 @@ function mobileNavFor(role: string, isSuper: boolean) {
       { to: "/", label: "Home", icon: Home },
       { to: "/schedule", label: "Schedule", icon: CalendarDays },
       { to: "/register", label: "Register", icon: ClipboardPen },
+      { to: "/notifications", label: "Alerts", icon: Bell },
+      { to: "/account", label: "Account", icon: UserRound },
+    ];
+  }
+  if (role === "headmaster") {
+    return [
+      { to: "/", label: "Home", icon: Home },
+      { to: "/schedule", label: "Schedule", icon: CalendarDays },
       { to: "/notifications", label: "Alerts", icon: Bell },
       { to: "/account", label: "Account", icon: UserRound },
     ];
@@ -40,7 +49,7 @@ function mobileNavFor(role: string, isSuper: boolean) {
 }
 
 function desktopNavFor(role: string, isSuper: boolean) {
-  if (role === "parent") return mobileNavFor(role, isSuper);
+  if (role === "parent" || role === "headmaster") return mobileNavFor(role, isSuper);
   return [
     { to: "/", label: "Home", icon: Home },
     { to: "/field", label: "Field", icon: ClipboardCheck },
@@ -58,6 +67,7 @@ export function Layout() {
   const unread = (notes.data ?? []).filter?.((n: { readAt: string | null }) => !n.readAt).length ?? 0;
   const mobileItems = mobileNavFor(me!.role, me!.isSuperAdmin);
   const desktopItems = desktopNavFor(me!.role, me!.isSuperAdmin);
+  const inAndroidApp = typeof navigator !== "undefined" && navigator.userAgent.includes("AmbassadorsFootballAndroid");
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-clip md:grid md:grid-cols-[240px_1fr]">
@@ -105,17 +115,20 @@ export function Layout() {
         </header>
         <div className="hidden md:block"><SyncBar /></div>
         <main
-          className="on-photo mx-auto min-h-[calc(100dvh-56px)] w-full max-w-3xl overflow-x-clip px-3.5 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-5 md:pb-12 md:pt-6"
+          className="on-photo mx-auto flex min-h-[calc(100dvh-56px)] w-full max-w-3xl flex-col overflow-x-clip px-3.5 pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-5 md:min-h-[100dvh] md:pb-6 md:pt-6"
           style={{ "--photo": cssPhoto(photoForPath(location.pathname, me!.role)) } as CSSProperties}
         >
-          {location.pathname === "/" && <InstallApp variant="banner" />}
-          {me!.role === "parent" ? <Parent3D><Outlet /></Parent3D> : <Outlet />}
+          <div className="flex-1">
+            {location.pathname === "/" && !inAndroidApp && <InstallApp variant="banner" />}
+            {me!.role === "parent" ? <Parent3D><Outlet /></Parent3D> : <Outlet />}
+          </div>
+          <GlobalFooter tone="dark" className="mt-8" />
         </main>
       </div>
 
       {/* Mobile bottom navigation */}
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 backdrop-blur md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-        <div className="grid grid-cols-5">
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${mobileItems.length}, minmax(0, 1fr))` }}>
           {mobileItems.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${isActive ? "text-navy" : "text-slate"}`}>
               {({ isActive }) => (

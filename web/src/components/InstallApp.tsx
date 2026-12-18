@@ -15,7 +15,8 @@ export function InstallApp({ variant = "card" }: { variant?: "card" | "banner" }
   const [done, setDone] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
 
-  if (install.installed || hidden) return null;
+  const inAndroidApp = typeof navigator !== "undefined" && navigator.userAgent.includes("AmbassadorsFootballAndroid");
+  if (inAndroidApp || install.installed || hidden) return null;
   // Desktop without a native prompt: nothing useful to say in a banner.
   if (variant === "banner" && install.platform === "desktop" && !install.canPrompt) return null;
 
@@ -44,12 +45,12 @@ export function InstallApp({ variant = "card" }: { variant?: "card" | "banner" }
             <p className="text-sm text-white/75">Opens from your home screen and works without signal.</p>
           </div>
           {install.platform !== "ios" && !install.inApp && (
-            <button onClick={onInstall} className="btn min-h-10 bg-white px-4 text-navy">Install</button>
+            <button onClick={onInstall} className="btn min-h-11 bg-white px-4 text-navy">Install</button>
           )}
           {(install.platform === "ios" || install.inApp) && (
-            <button onClick={() => setShowSteps((s) => !s)} className="btn min-h-10 bg-white px-4 text-navy">How</button>
+            <button onClick={() => setShowSteps((s) => !s)} className="btn min-h-11 bg-white px-4 text-navy">How</button>
           )}
-          <button aria-label="Not now" onClick={() => { dismissInstall(); setHidden(true); }} className="rounded-full p-2 text-white/70 hover:bg-white/10">
+          <button aria-label="Not now" onClick={() => { dismissInstall(); setHidden(true); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10">
             <X className="h-4 w-4" />
           </button>
         </div>

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { HttpError, INTRAMURAL_PRIVILEGES, audit, can, me, requirePermission, requireSee, requireStaff, visibleIntramuralIds, intramuralRef } from "../auth.js";
+import { HttpError, INTRAMURAL_PRIVILEGES, audit, can, me, requireAllowed, requirePermission, requireSee, requireStaff, visibleIntramuralIds, intramuralRef } from "../auth.js";
+import { config } from "../config.js";
 import { one, query } from "../db.js";
 import { paymentConfig } from "../lib/termfees.js";
 import { sessionDayLabel, today, addDays, nextWeekday, hhmm, isDate } from "../util.js";
@@ -12,7 +13,7 @@ const INTRAMURAL_FIELDS = `
   i.session_weekday AS "sessionWeekday", to_char(i.session_start, 'HH24:MI') AS "sessionStart",
   to_char(i.session_end, 'HH24:MI') AS "sessionEnd", i.location, i.dress_code AS "dressCode", i.requirements,
   i.availability_options AS "availabilityOptions", i.default_roles AS "defaultRoles",
-  i.default_schedule AS "defaultSchedule", i.teams, i.categories, i.archived, i.program_mode AS "programMode",
+  i.default_schedule AS "defaultSchedule", i.teams, i.has_virtue_teams AS "hasVirtueTeams", i.categories, i.archived, i.program_mode AS "programMode",
   to_char(i.term_start, 'YYYY-MM-DD') AS "termStart", to_char(i.term_end, 'YYYY-MM-DD') AS "termEnd",
   i.country_id AS "countryId", c.name AS "countryName", c.currency, c.time_zone AS "timeZone", c.mpesa`;
 
@@ -70,7 +71,8 @@ intramuralRoutes.get("/intramurals", async (req, res) => {
          FROM sessions WHERE intramural_id = $1 AND date >= $2 AND NOT cancelled ORDER BY date, start_time LIMIT 1`,
       [r.id, today(r.timeZone)],
     );
-    out.push({ ...r, teams: r.programMode === "school" ? r.teams : [], dayLabel: sessionDayLabel(r.sessionWeekday), nextSession: next ?? null, myPermissions: permissionsHere(user, r) });
+    const hasVirtueTeams = Boolean(r.hasVirtueTeams);
+    out.push({ ...r, hasVirtueTeams, teams: hasVirtueTeams ? r.teams : [], dayLabel: sessionDayLabel(r.sessionWeekday), nextSession: next ?? null, myPermissions: permissionsHere(user, r) });
   }
   res.json(out);
 });
@@ -101,10 +103,12 @@ intramuralRoutes.get("/intramurals/:id", async (req, res) => {
     [user.id, id],
   );
   const payCfg = await paymentConfig(id);
+  const hasVirtueTeams = Boolean(row.hasVirtueTeams);
   const result: Record<string, unknown> = {
     ...row,
-    // Clubs don't use the 4 Virtue Teams.
-    teams: row.programMode === "school" ? row.teams : [],
+    // Virtue teams apply strictly to Rafiki Classical.
+    hasVirtueTeams,
+    teams: hasVirtueTeams ? row.teams : [],
     dayLabel: sessionDayLabel(row.sessionWeekday),
     myPermissions: permissionsHere(user, ref),
     // The age groups this coach works with here (empty = all).
@@ -116,8 +120,8 @@ intramuralRoutes.get("/intramurals/:id", async (req, res) => {
   // Parents get only the registration form link; staff see whether search is set up; Airtable managers see it all.
   result.airtable = can(user, "airtable.manage", ref)
     ? air
-    : { formUrl: air?.formUrl ?? "", searchEnabled: Boolean(air?.baseId && air?.tableName && (air?.hasToken || process.env.AIRTABLE_API_KEY)) };
-  if (user.role !== "parent") {
+    : { formUrl: air?.formUrl ?? "", searchEnabled: Boolean(air?.baseId && air?.tableName && (air?.hasToken || config.airtableApiKey)) };
+  if (user.role !== "parent" && !user.isHeadmaster) {
     result.equipment = await query(`SELECT id, name, expected, active FROM equipment_items WHERE intramural_id = $1 ORDER BY id`, [id]);
   }
   res.json(result);
@@ -148,6 +152,7 @@ const setupInput = z.object({
   defaultRoles: z.array(z.string().trim().min(1).max(60)).max(20),
   categories: z.array(z.string().trim().min(1).max(40)).max(20),
   teams: z.array(z.object({ id: z.string().min(1).max(30), name: z.string().min(1).max(40), color: z.string().max(9) })).max(12),
+  hasVirtueTeams: z.boolean(),
   programMode: z.enum(["school", "club"]),
   termStart: z.string().refine(isDate, "Pick a date").nullable(),
   termEnd: z.string().refine(isDate, "Pick a date").nullable(),
@@ -157,21 +162,29 @@ const setupInput = z.object({
     .max(6),
 }).partial();
 
-/** The Setup tab. */
+/** The Setup tab. Admin / Super Admin only. */
 intramuralRoutes.patch("/intramurals/:id", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "schedules.edit", id);
+  requireAllowed(user, "intramurals.edit");
+  const existing = await one<{ id: number; slug: string }>(`SELECT id, slug FROM intramurals WHERE id = $1`, [id]);
+  if (!existing) throw new HttpError(404, "That intramural does not exist");
   const s = setupInput.parse(req.body);
   if (s.sessionStart && s.sessionEnd && s.sessionEnd <= s.sessionStart) throw new HttpError(400, "The session must end after it starts");
   if (s.termStart && s.termEnd && s.termEnd < s.termStart) throw new HttpError(400, "The term must end after it starts");
+  const isRafiki = existing.slug === "rafiki";
+  if (!isRafiki && (s.hasVirtueTeams === true || (s.teams !== undefined && s.teams.length > 0))) {
+    throw new HttpError(400, "Virtue teams apply only to Rafiki Classical");
+  }
   const cols: Record<string, unknown> = {
     name: s.name, short_code: s.shortCode?.toUpperCase(), color: s.color, coordinator_name: s.coordinatorName,
     session_weekday: s.sessionWeekday, session_start: s.sessionStart, session_end: s.sessionEnd, location: s.location,
     dress_code: s.dressCode, requirements: s.requirements && JSON.stringify(s.requirements),
     default_schedule: s.defaultSchedule && JSON.stringify([...s.defaultSchedule].sort((a, b) => a.time.localeCompare(b.time))),
     default_roles: s.defaultRoles && JSON.stringify(s.defaultRoles), categories: s.categories && JSON.stringify(s.categories),
-    teams: s.teams && JSON.stringify(s.teams), availability_options: s.availabilityOptions && JSON.stringify(s.availabilityOptions),
+    teams: s.teams !== undefined ? JSON.stringify(isRafiki ? s.teams : []) : undefined,
+    has_virtue_teams: s.hasVirtueTeams !== undefined ? (isRafiki ? s.hasVirtueTeams : false) : undefined,
+    availability_options: s.availabilityOptions && JSON.stringify(s.availabilityOptions),
     program_mode: s.programMode, term_start: s.termStart, term_end: s.termEnd,
   };
   const set = Object.entries(cols).filter(([, v]) => v !== undefined);
@@ -222,11 +235,12 @@ const equipmentInput = z.object({
   items: z.array(z.object({ id: z.number().int().optional(), name: z.string().trim().min(1).max(60), expected: z.number().int().min(0).max(10000), active: z.boolean().default(true) })).max(100),
 });
 
-/** The equipment list counted before and after every session. */
+/** The equipment list counted before and after every session. Admin / Super Admin only. */
 intramuralRoutes.put("/intramurals/:id/equipment", async (req, res) => {
   const user = me(req);
   const id = Number(req.params.id);
-  await requirePermission(user, "schedules.edit", id);
+  requireAllowed(user, "intramurals.edit");
+  await intramuralRef(id);
   const { items } = equipmentInput.parse(req.body);
   for (const it of items) {
     if (it.id) {
@@ -246,7 +260,8 @@ intramuralRoutes.get("/intramurals/:id/summary", async (req, res) => {
   const ref = await requireSee(user, id);
   const row = await one(
     `SELECT (SELECT count(*) FROM players WHERE intramural_id = $1 AND active) AS players,
-            (SELECT count(*) FROM user_intramurals WHERE intramural_id = $1) AS coaches,
+            (SELECT count(*) FROM user_intramurals ui JOIN users u ON u.id = ui.user_id
+              WHERE ui.intramural_id = $1 AND u.role IN ('super_admin', 'admin', 'coach') AND u.status = 'active') AS coaches,
             (SELECT round(100.0 * count(*) FILTER (WHERE a.status IN ('present','late')) / nullif(count(*),0))
                FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE s.intramural_id = $1 AND s.date >= current_date - 60) AS "attendanceRate",
             (SELECT count(*) FROM injuries j JOIN players p ON p.id = j.player_id WHERE p.intramural_id = $1 AND j.created_at > now() - interval '14 days') AS "recentInjuries"`,

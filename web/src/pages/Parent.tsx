@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, CheckCircle2, HeartPulse, UserPlus, Wallet } from "lucide-react";
+import { Award, CheckCircle2, HeartPulse, Smartphone, UserPlus, Wallet } from "lucide-react";
 import { api } from "../lib/api";
 import { cached } from "../lib/offline";
 import { useUpcoming } from "../lib/queries";
-import { dateRange, dateTime12, formatAuthor, money, sessionLabel, shortDate, VIRTUE_LABELS } from "../lib/format";
+import { dateRange, dateTime12, formatAuthor, hasVirtueTeams, money, sessionLabel, shortDate, VIRTUE_LABELS } from "../lib/format";
 import { Crest, Empty, ErrorNote, FixtureBoard, PageTitle, SectionTitle, Spinner } from "../components/ui";
 import { VirtueRadar } from "../components/VirtueRadar";
+import { MpesaModal } from "../components/MpesaModal";
 import { useAuth } from "../lib/auth";
 import { AttendanceCard, CoachTimeline, PaymentCard, Placement, RequirementsCard, UpdatesCard, type Overview } from "../components/ChildProgress";
 import { RegisterChildButton } from "./Portal";
@@ -30,6 +31,8 @@ export interface Child {
   registrationFormUrl: string | null;
   unpaidAlerts: number;
   programMode: "school" | "club";
+  slug?: string;
+  hasVirtueTeams?: boolean;
 }
 
 export const useChildren = () => useQuery({ queryKey: ["children"], queryFn: () => cached<{ pending: boolean; children: Child[] }>("/parent/children") });
@@ -51,8 +54,7 @@ export function ParentHome() {
         <div className="sheet">
           <h2 className="condensed text-xl text-navy">We're confirming your children</h2>
           <p className="mt-2 text-[15px] text-slate">
-            A coordinator checks that you are the parent or guardian on your child's registration. You'll get an alert here as soon as it's done.
-            It helps if you signed up with the same email or phone you used on the registration form.
+            A coordinator links your account to your child's registration. You'll get an alert here as soon as it's done.
           </p>
         </div>
       </>
@@ -67,7 +69,7 @@ export function ParentHome() {
         <div className="-mx-4 mb-2 flex gap-3 overflow-x-auto px-4 pb-6 pt-2" role="tablist" aria-label="Your children">
           {children.map((c) => (
             <button key={c.id} role="tab" aria-selected={c.id === child.id} onClick={() => setSelected(c.id)}
-              className="token flex items-center gap-2 whitespace-nowrap rounded-full py-1.5 pl-1.5 pr-4 text-[15px] font-semibold text-navy">
+              className="token flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full py-1.5 pl-1.5 pr-4 text-[15px] font-semibold text-navy">
               <span className="bead grid h-8 w-8 place-items-center rounded-full text-sm text-white" style={{ background: c.color }}>{c.firstName[0]}</span>
               {c.firstName}
             </button>
@@ -99,11 +101,13 @@ export function ChildRoute() {
  */
 export function ChildDashboard({ child, preview = false }: { child: Child; preview?: boolean }) {
   const qc = useQueryClient();
+  const [mpesaPay, setMpesaPay] = useState<{ amount: number } | null>(null);
   const progress = useQuery({ queryKey: ["progress", child.id], queryFn: () => cached<any>(`/players/${child.id}/progress`) });
   const overview = useQuery({ queryKey: ["overview", child.id], queryFn: () => cached<Overview>(`/players/${child.id}/overview`) });
   const paid = () => {
     void qc.invalidateQueries({ queryKey: ["overview", child.id] });
     void qc.invalidateQueries({ queryKey: ["children"] });
+    void qc.invalidateQueries({ queryKey: ["unpaid", child.id] });
   };
   const unpaid = useQuery({ queryKey: ["unpaid", child.id], queryFn: () => cached<any[]>(`/players/${child.id}/unpaid-alerts`) });
   const upcoming = useUpcoming();
@@ -131,22 +135,53 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
     void qc.invalidateQueries({ queryKey: ["children"] });
   };
 
+  const mpesaEnabled = child.mpesa || overview.data?.payment.mpesaEnabled;
+  const virtueSchool = hasVirtueTeams(overview.data?.player ?? child);
   return (
     <div className="rise">
       <p className="mb-4 flex flex-wrap items-center gap-2 text-[15px] text-slate">
         <span className="chip bg-navy text-white">{child.category || "Age group not set"}</span>
         {child.intramuralName}
       </p>
-      {openUnpaid.map((u) => (
-        <div key={u.id} role="alert" className="slab slab-alert mb-5 p-4">
-          <p className="font-bold text-navy">Unpaid: {u.title}{u.amount ? ` · ${money(Number(u.amount), child.currency)}` : ""}</p>
-          {u.note && <p className="mt-1 text-[15px]">{u.note}</p>}
-          <p className="mt-1 text-xs text-slate">Flagged {dateTime12(u.createdAt)}</p>
-          {!preview && (
-            <Link to={`/register?school=${child.intramuralId}`} className="btn btn-mpesa mt-3 min-h-10 px-4"><Wallet className="h-4 w-4" /> Pay through the form</Link>
-          )}
-        </div>
-      ))}
+      {openUnpaid.map((u) => {
+        const payAmount = Number(u.amount || overview.data?.payment.balance || child.balance || 0);
+        return (
+          <div key={u.id} role="alert" className="slab slab-alert mb-5 p-4">
+            <p className="font-bold text-navy">Unpaid: {u.title}{u.amount ? ` · ${money(Number(u.amount), child.currency)}` : ""}</p>
+            {u.note && <p className="mt-1 text-[15px]">{u.note}</p>}
+            <p className="mt-1 text-xs text-slate">Flagged {dateTime12(u.createdAt)}</p>
+            {!preview && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {mpesaEnabled && payAmount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMpesaPay({ amount: payAmount })}
+                    className="btn min-h-11 bg-[#1f8a3b] px-4 text-white hover:bg-[#1a7733]"
+                  >
+                    <Smartphone className="h-4 w-4" aria-hidden /> Pay {money(payAmount, child.currency)} with M-PESA
+                  </button>
+                )}
+                {(child.registrationFormUrl || overview.data?.airtableFormUrl) && (
+                  <Link to={`/register?school=${child.intramuralId}`} className="btn-ghost min-h-11 px-4">
+                    <Wallet className="h-4 w-4" aria-hidden /> Registration form
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {mpesaPay && (
+        <MpesaModal
+          open
+          onClose={() => setMpesaPay(null)}
+          playerId={child.id}
+          childName={child.firstName}
+          amount={mpesaPay.amount}
+          currency={child.currency}
+          onPaid={paid}
+        />
+      )}
       {p.__offline && <p className="mb-3 rounded-xl bg-warn/15 p-3 text-sm font-semibold text-warn">Offline: showing what was saved on {dateTime12(new Date(p.__offline).toISOString())}.</p>}
 
       {/* Welfare first: an injury is the most urgent thing a parent can see. */}
@@ -186,7 +221,7 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
         </>
       ) : overview.isLoading ? <Spinner /> : null}
 
-      <SectionTitle>Character & virtue growth</SectionTitle>
+      <SectionTitle>Character & development</SectionTitle>
       <div className="sheet">
         {(p.virtues as { entries: number }[]).some((v) => v.entries > 0) ? (
           <>
@@ -196,7 +231,11 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
             </p>
           </>
         ) : (
-          <p className="py-6 text-center text-[15px] text-slate">Coaches score {Object.values(VIRTUE_LABELS).join(", ")} through the season. The chart appears after the first scores.</p>
+          <p className="py-6 text-center text-[15px] text-slate">
+            {virtueSchool
+              ? `Coaches score ${Object.values(VIRTUE_LABELS).join(", ")} across the 4 Virtue Teams (Fortitude, Wisdom, Temperance, Justice) through the season. The chart appears after the first scores.`
+              : "Coaches track character, teamwork, and discipline through the season. The chart appears after the first scores."}
+          </p>
         )}
       </div>
 
@@ -281,10 +320,16 @@ export function FeesPage() {
 
 function Statement({ child }: { child: Child }) {
   const qc = useQueryClient();
+  const [mpesaPay, setMpesaPay] = useState<{ amount: number; feeItemId?: number | null } | null>(null);
   const account = useQuery({ queryKey: ["account", child.id], queryFn: () => cached<any>(`/players/${child.id}/account`) });
   if (account.isLoading) return <Spinner />;
   if (account.error) return <ErrorNote error={account.error} />;
   const a = account.data;
+  const onPaid = () => {
+    void qc.invalidateQueries({ queryKey: ["account", child.id] });
+    void qc.invalidateQueries({ queryKey: ["overview", child.id] });
+    void qc.invalidateQueries({ queryKey: ["children"] });
+  };
   return (
     <>
       <div className="rise">
@@ -294,9 +339,22 @@ function Statement({ child }: { child: Child }) {
         <p className={`display mt-1 text-[3rem] ${a.balance > 0 ? "extrude text-navy" : "extrude-good text-good"}`}>{money(a.balance, a.currency)}</p>
         <p className="text-sm text-slate">Charged {money(a.charged, a.currency)} · Paid {money(a.paid, a.currency)}</p>
         {a.balance > 0 && (
-          <Link to={`/register?school=${child.intramuralId}`} className="btn btn-mpesa mt-5 h-12 w-full text-base">
-            <Wallet className="h-5 w-5" /> Pay through the registration form
-          </Link>
+          <div className="mt-5 grid gap-2">
+            {child.mpesa && (
+              <button
+                type="button"
+                onClick={() => setMpesaPay({ amount: Number(a.balance) })}
+                className="btn h-12 w-full bg-[#1f8a3b] text-base text-white hover:bg-[#1a7733]"
+              >
+                <Smartphone className="h-5 w-5" aria-hidden /> Pay {money(a.balance, a.currency)} with M-PESA
+              </button>
+            )}
+            {child.registrationFormUrl && (
+              <Link to={`/register?school=${child.intramuralId}`} className="btn-ghost h-11 w-full">
+                <Wallet className="h-4 w-4" aria-hidden /> Open registration form
+              </Link>
+            )}
+          </div>
         )}
       </div>
 
@@ -307,16 +365,26 @@ function Statement({ child }: { child: Child }) {
             const due = f.amount - f.paid;
             const overdue = f.dueDate && f.dueDate < new Date().toISOString().slice(0, 10);
             return (
-              <li key={f.id} className="sheet flex items-center gap-3">
+              <li key={f.id} className="sheet flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-navy">{f.title}</p>
                   <p className={`text-sm ${overdue ? "font-semibold text-bad" : "text-slate"}`}>
                     {f.kind[0].toUpperCase() + f.kind.slice(1)}{f.dueDate ? ` · ${overdue ? "Overdue since" : "Due"} ${shortDate(f.dueDate)}` : ""}
                   </p>
                 </div>
-                <div className="text-right">
-                  <p className="font-bold">{money(due, a.currency)}</p>
-                  <Link className="text-sm font-semibold text-brand" to={`/register?school=${child.intramuralId}`}>Pay</Link>
+                <div className="flex items-center gap-3 text-right">
+                  <p className="font-bold text-navy">{money(due, a.currency)}</p>
+                  {child.mpesa && due > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setMpesaPay({ amount: due, feeItemId: f.id })}
+                      className="btn min-h-11 bg-[#1f8a3b] px-4 text-white hover:bg-[#1a7733]"
+                    >
+                      Pay
+                    </button>
+                  ) : child.registrationFormUrl ? (
+                    <Link className="btn-ghost min-h-11 px-4 text-brand" to={`/register?school=${child.intramuralId}`}>Pay</Link>
+                  ) : null}
                 </div>
               </li>
             );
@@ -358,8 +426,24 @@ function Statement({ child }: { child: Child }) {
         {a.fees.length === 0 && <li className="py-3 text-slate">No charges yet.</li>}
       </ul>
 
-      <p className="mt-4 text-sm text-slate">Payments go through {child.intramuralName}'s registration form (M-PESA). They show here once the coordinator records them.</p>
+      <p className="mt-4 text-sm text-slate">
+        {child.mpesa
+          ? "Pay directly via M-PESA STK Push above. Receipts appear automatically once Safaricom confirms the payment."
+          : `Payments go through ${child.intramuralName}'s registration form. They show here once the coordinator records them.`}
+      </p>
       </div>
+      {mpesaPay && (
+        <MpesaModal
+          open
+          onClose={() => setMpesaPay(null)}
+          playerId={child.id}
+          childName={child.firstName}
+          amount={mpesaPay.amount}
+          feeItemId={mpesaPay.feeItemId}
+          currency={a.currency}
+          onPaid={onPaid}
+        />
+      )}
     </>
   );
 }

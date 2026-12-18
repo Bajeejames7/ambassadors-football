@@ -80,9 +80,21 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   return body as T;
 }
 
-/** Downloads a file (the PDF report) with the sign-in token. */
+/** Downloads a file (PDF report or CSV) with the sign-in token. */
 export async function download(path: string, filename: string): Promise<void> {
-  const res = await fetch(`${BASE}api${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  const token = getToken();
+  if (typeof navigator !== "undefined" && navigator.userAgent.includes("AmbassadorsFootballAndroid")) {
+    const sep = path.includes("?") ? "&" : "?";
+    const directUrl = `${BASE}api${path}${token ? `${sep}token=${encodeURIComponent(token)}` : ""}`;
+    const a = document.createElement("a");
+    a.href = directUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+  const res = await fetch(`${BASE}api${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new ApiError(res.status, body?.error ?? "Could not create the file", body);

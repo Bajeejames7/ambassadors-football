@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, LoaderCircle, Lock } from "lucide-react";
+import { ExternalLink, LoaderCircle, Lock, Smartphone } from "lucide-react";
 import { api } from "../lib/api";
 import { money } from "../lib/format";
 import { Empty, ErrorNote, Notice, SectionTitle, Spinner } from "../components/ui";
@@ -64,7 +64,7 @@ function AdminPrivileges({ admin, options }: { admin: Privileges["admins"][numbe
           const on = !off.includes(o.key);
           return (
             <li key={o.key}>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-[15px] hover:bg-page">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-[15px] hover:bg-page">
                 <input type="checkbox" className="h-5 w-5" checked={on}
                   onChange={() => setOff(on ? [...off, o.key] : off.filter((k) => k !== o.key))} />
                 <span className={on ? "text-ink" : "text-slate line-through"}>{o.label}</span>
@@ -77,7 +77,7 @@ function AdminPrivileges({ admin, options }: { admin: Privileges["admins"][numbe
         <button className="btn-primary" disabled={!dirty || busy} onClick={save}>
           {busy && <LoaderCircle className="h-4 w-4 animate-spin" />} Save
         </button>
-        {off.length > 0 && <button className="text-sm font-semibold text-brand" onClick={() => setOff([])}>Turn everything back on</button>}
+        {off.length > 0 && <button className="min-h-11 px-2 text-sm font-semibold text-brand" onClick={() => setOff([])}>Turn everything back on</button>}
       </div>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
     </li>
@@ -106,6 +106,7 @@ export function PaymentConfiguration() {
         </p>
       )}
       <RegistrationLink url={registration.url} canEdit={canEdit} />
+      <DarajaConfigCard canEdit={canEdit} />
       <SectionTitle>Fees and M-PESA details, per school or club</SectionTitle>
       <p className="mb-3 text-sm text-white/80">Parents see exactly these details on their payment card, and the M-PESA prompt is always for this fee.</p>
       <ul className="grid gap-3">
@@ -148,6 +149,210 @@ function RegistrationLink({ url, canEdit }: { url: string; canEdit: boolean }) {
         {url && <a className="btn-ghost" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open</a>}
       </div>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+    </form>
+  );
+}
+
+interface DarajaConfig {
+  mode: "mock" | "sandbox" | "production";
+  shortcode: string;
+  consumerKey: string;
+  hasConsumerSecret: boolean;
+  hasPasskey: boolean;
+  callbackBaseUrl: string;
+  configured?: boolean;
+  updatedAt?: string | null;
+}
+
+function DarajaConfigCard({ canEdit }: { canEdit: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["daraja-config"], queryFn: () => api<DarajaConfig>("/control/daraja") });
+  const [f, setF] = useState({
+    mode: "mock" as "mock" | "sandbox" | "production",
+    shortcode: "",
+    consumerKey: "",
+    consumerSecret: "",
+    passkey: "",
+    callbackBaseUrl: "",
+  });
+  const [synced, setSynced] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (q.data && !synced) {
+      setF({
+        mode: q.data.mode ?? "mock",
+        shortcode: q.data.shortcode ?? "",
+        consumerKey: q.data.consumerKey ?? "",
+        consumerSecret: "",
+        passkey: "",
+        callbackBaseUrl: q.data.callbackBaseUrl ?? "",
+      });
+      setSynced(true);
+    }
+  }, [q.data, synced]);
+
+  const d = q.data;
+  const isMock = (d?.mode ?? f.mode) === "mock";
+  const isConfigured =
+    d?.configured ??
+    (isMock || Boolean(d?.shortcode && d?.consumerKey && d?.hasConsumerSecret && d?.hasPasskey && d?.callbackBaseUrl));
+
+  const statusBadge = isMock
+    ? { label: "Mock / Demo mode", cls: "bg-warn/15 text-warn" }
+    : isConfigured
+      ? { label: `Configured · ${d?.mode === "production" ? "Production" : "Sandbox"}`, cls: "bg-good/15 text-good" }
+      : { label: "Credentials incomplete", cls: "bg-bad/10 text-bad" };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const body: Record<string, unknown> = {
+        mode: f.mode,
+        shortcode: f.shortcode.trim(),
+        consumerKey: f.consumerKey.trim(),
+        callbackBaseUrl: f.callbackBaseUrl.trim(),
+      };
+      if (f.consumerSecret.trim()) body.consumerSecret = f.consumerSecret.trim();
+      if (f.passkey.trim()) body.passkey = f.passkey.trim();
+      const updated = await api<DarajaConfig>("/control/daraja", { method: "PUT", body });
+      setF({
+        mode: updated.mode ?? f.mode,
+        shortcode: updated.shortcode ?? f.shortcode.trim(),
+        consumerKey: updated.consumerKey ?? f.consumerKey.trim(),
+        consumerSecret: "",
+        passkey: "",
+        callbackBaseUrl: updated.callbackBaseUrl ?? f.callbackBaseUrl.trim(),
+      });
+      await qc.invalidateQueries({ queryKey: ["daraja-config"] });
+      setMsg({ tone: "good", text: "M-PESA Daraja configuration saved." });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="sheet mt-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 font-bold text-navy">
+            <Smartphone className="h-4 w-4 text-good" aria-hidden /> M-PESA Daraja API Configuration
+          </p>
+          <p className="mt-0.5 text-sm text-slate">
+            Controls Lipa Na M-PESA Online (STK Push) credentials across all parent payment flows. Secrets stay encrypted on the server.
+          </p>
+        </div>
+        {!q.isLoading && <span className={`chip shrink-0 ${statusBadge.cls}`}>{statusBadge.label}</span>}
+      </div>
+
+      {q.isLoading ? (
+        <div className="py-4 text-sm text-slate">Loading Daraja settings…</div>
+      ) : q.error ? (
+        <Notice tone="bad">{(q.error as Error).message}</Notice>
+      ) : (
+        <fieldset disabled={!canEdit} className="mt-4 grid gap-3">
+          <div>
+            <span className="label">Environment</span>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Daraja environment">
+              {([
+                ["mock", "Mock / Demo"],
+                ["sandbox", "Sandbox"],
+                ["production", "Production"],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={f.mode === val}
+                  onClick={() => setF((x) => ({ ...x, mode: val }))}
+                  className={`min-h-11 rounded-xl px-3 py-2 text-sm font-bold ring-1 ${
+                    f.mode === val ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line hover:bg-page"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="daraja-shortcode">Business Shortcode</label>
+              <input
+                id="daraja-shortcode"
+                className="field"
+                inputMode="numeric"
+                placeholder="e.g. 174379"
+                value={f.shortcode}
+                onChange={(e) => setF((x) => ({ ...x, shortcode: e.target.value.replace(/\D/g, "") }))}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="daraja-key">Consumer Key</label>
+              <input
+                id="daraja-key"
+                className="field"
+                autoComplete="off"
+                placeholder="Safaricom Daraja consumer key"
+                value={f.consumerKey}
+                onChange={(e) => setF((x) => ({ ...x, consumerKey: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="daraja-secret">Consumer Secret</label>
+              <input
+                id="daraja-secret"
+                type="password"
+                className="field"
+                autoComplete="new-password"
+                placeholder={d?.hasConsumerSecret ? "Saved — leave blank to keep" : "Enter consumer secret"}
+                value={f.consumerSecret}
+                onChange={(e) => setF((x) => ({ ...x, consumerSecret: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="daraja-passkey">Passkey</label>
+              <input
+                id="daraja-passkey"
+                type="password"
+                className="field"
+                autoComplete="new-password"
+                placeholder={d?.hasPasskey ? "Saved — leave blank to keep" : "Enter Lipa Na M-PESA passkey"}
+                value={f.passkey}
+                onChange={(e) => setF((x) => ({ ...x, passkey: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="daraja-callback">Callback Base URL</label>
+            <input
+              id="daraja-callback"
+              type="url"
+              className="field"
+              placeholder="https://your-domain.com"
+              value={f.callbackBaseUrl}
+              onChange={(e) => setF((x) => ({ ...x, callbackBaseUrl: e.target.value }))}
+            />
+            <p className="mt-1 text-xs text-slate">Public HTTPS base URL where Safaricom posts STK Push payment callbacks.</p>
+          </div>
+
+          {canEdit && (
+            <button className="btn-primary justify-self-start" disabled={busy}>
+              {busy && <LoaderCircle className="h-4 w-4 animate-spin" />} Save Daraja config
+            </button>
+          )}
+          {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        </fieldset>
+      )}
     </form>
   );
 }
@@ -216,7 +421,7 @@ function ConfigCard({ c, canEdit }: { c: Config; canEdit: boolean }) {
               <span className="label">Paid to</span>
               <div className="inline-flex rounded-xl bg-page p-1 ring-1 ring-line" role="radiogroup" aria-label="M-PESA method">
                 {(["paybill", "till"] as const).map((m) => (
-                  <label key={m} className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-bold ${f.method === m ? "bg-navy text-white" : "text-slate"}`}>
+                  <label key={m} className={`flex min-h-11 cursor-pointer items-center rounded-lg px-3.5 py-2 text-sm font-bold ${f.method === m ? "bg-navy text-white" : "text-slate"}`}>
                     <input type="radio" className="sr-only" checked={f.method === m} onChange={() => set("method", m)} />{m === "paybill" ? "Paybill" : "Till"}
                   </label>
                 ))}

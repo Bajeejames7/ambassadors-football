@@ -11,11 +11,14 @@ import { ensureTermFees } from "./lib/termfees.js";
  * never touches real data. Every demo account's password is "ambassadors1".
  */
 export const DEMO_PASSWORD = "ambassadors1";
+export const DEMO_HEADMASTER_PASSWORD = "Headmaster123!";
 export const DEMO_ACCOUNTS = [
-  { role: "Super Admin", email: "director@demo.ambassadors" },
-  { role: "Coordinator", email: "kate@demo.ambassadors" },
-  { role: "Coach", email: "coach@demo.ambassadors" },
-  { role: "Parent", email: "parent@demo.ambassadors" },
+  { role: "Super Admin", email: "director@demo.ambassadors", password: DEMO_PASSWORD },
+  { role: "Coordinator", email: "kate@demo.ambassadors", password: DEMO_PASSWORD },
+  { role: "Coach", email: "coach@demo.ambassadors", password: DEMO_PASSWORD },
+  { role: "Parent", email: "parent@demo.ambassadors", password: DEMO_PASSWORD },
+  { role: "Headmaster (Rafiki)", email: "headmaster.rafiki@ambassadors.demo", password: DEMO_HEADMASTER_PASSWORD },
+  { role: "Headmaster (Daniels)", email: "headmaster.daniels@ambassadors.demo", password: DEMO_HEADMASTER_PASSWORD },
 ] as const;
 
 export async function seedDemo(): Promise<boolean> {
@@ -141,6 +144,7 @@ export async function seedDemo(): Promise<boolean> {
       ($1, $3, 'Denilson Mwenjwa', 'Intramural Coordinator', 'parents', 'Saturday Match Bus Departure', 'The school bus leaves the Rafiki front gate at 8:15 AM sharp for the match at The Daniels Schools.', true)`,
     [rafiki, admin, coachA],
   );
+  await seedDemoHeadmasters();
   return true;
 }
 
@@ -314,4 +318,42 @@ export async function seedDemoTitles(): Promise<void> {
     );
   }
   await query(`INSERT INTO app_settings (key, value) VALUES ('demo_titles_seeded', '1') ON CONFLICT DO NOTHING`);
+}
+
+/**
+ * Seeds read-only demo headmaster accounts for Rafiki Classical (with Virtue
+ * Teams) and The Daniels Schools (school mode without Virtue Teams). Idempotent.
+ */
+export async function seedDemoHeadmasters(): Promise<void> {
+  const ke = await one<{ id: number }>(`SELECT id FROM countries WHERE code = 'KE'`);
+  if (!ke) return;
+  const rafiki = await one<{ id: number }>(`SELECT id FROM intramurals WHERE slug = 'rafiki'`);
+  const daniels = await one<{ id: number }>(`SELECT id FROM intramurals WHERE slug = 'daniels'`);
+  const hash = await bcrypt.hash(DEMO_HEADMASTER_PASSWORD, 10);
+  if (rafiki) {
+    await query(
+      `INSERT INTO users (email, name, position_title, password_hash, role, status, country_id, headmaster_intramural_id)
+       VALUES ($1, $2, $3, $4, 'headmaster', 'active', $5, $6)
+       ON CONFLICT (lower(email)) DO UPDATE
+         SET name = EXCLUDED.name,
+             position_title = EXCLUDED.position_title,
+             role = 'headmaster',
+             status = 'active',
+             headmaster_intramural_id = EXCLUDED.headmaster_intramural_id`,
+      ["headmaster.rafiki@ambassadors.demo", "Dr. Grace Wanjiku", "Headmaster — Rafiki Classical", hash, ke.id, rafiki.id],
+    );
+  }
+  if (daniels) {
+    await query(
+      `INSERT INTO users (email, name, position_title, password_hash, role, status, country_id, headmaster_intramural_id)
+       VALUES ($1, $2, $3, $4, 'headmaster', 'active', $5, $6)
+       ON CONFLICT (lower(email)) DO UPDATE
+         SET name = EXCLUDED.name,
+             position_title = EXCLUDED.position_title,
+             role = 'headmaster',
+             status = 'active',
+             headmaster_intramural_id = EXCLUDED.headmaster_intramural_id`,
+      ["headmaster.daniels@ambassadors.demo", "Mr. Peter Ochieng", "Headmaster — The Daniels Schools", hash, ke.id, daniels.id],
+    );
+  }
 }
