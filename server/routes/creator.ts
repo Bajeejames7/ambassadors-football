@@ -8,6 +8,8 @@ import {
 import { one, query, transaction } from "../db.js";
 import { AGE_GROUPS, normalizeEmail, normalizePhone, titleCaseName } from "../util.js";
 import { notify } from "../lib/notify.js";
+import { config } from "../config.js";
+import { lockDemoAccountsIfReady } from "../demo.js";
 
 /**
  * Creator Control: Admins and Super Admins (equal powers). Every route checks
@@ -162,6 +164,9 @@ creatorRoutes.post("/creator/users", async (req, res) => {
     return created;
   });
   await audit(actor.id, "user_created", { userId: row.id, role: input.role, positionTitle: input.positionTitle, headmasterIntramuralId });
+  if (!config.demo && input.role === "super_admin") {
+    await lockDemoAccountsIfReady();
+  }
   res.status(201).json({ id: row.id, temporaryPassword: temporary });
 });
 

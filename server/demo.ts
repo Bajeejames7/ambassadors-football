@@ -353,3 +353,26 @@ export async function seedDemoHeadmasters(): Promise<void> {
     );
   }
 }
+
+/**
+ * When demo mode is off and at least one real (non-demo) active Super Admin exists,
+ * suspend and revoke all sample demo accounts so known demo passwords can never be used.
+ */
+export async function lockDemoAccountsIfReady(): Promise<number> {
+  const realAdmin = await one<{ id: number }>(
+    `SELECT id FROM users
+      WHERE role = 'super_admin' AND status = 'active'
+        AND lower(email) NOT LIKE '%@demo.ambassadors'
+        AND lower(email) NOT LIKE '%@ambassadors.demo'
+      LIMIT 1`,
+  );
+  if (!realAdmin) return 0;
+  const rows = await query<{ id: number }>(
+    `UPDATE users
+        SET status = 'suspended', token_version = token_version + 1
+      WHERE status <> 'suspended'
+        AND (lower(email) LIKE '%@demo.ambassadors' OR lower(email) LIKE '%@ambassadors.demo')
+      RETURNING id`,
+  );
+  return rows.length;
+}
