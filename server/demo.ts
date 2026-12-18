@@ -19,6 +19,7 @@ export const DEMO_ACCOUNTS = [
   { role: "Parent", email: "parent@demo.ambassadors", password: DEMO_PASSWORD },
   { role: "Headmaster (Rafiki)", email: "headmaster.rafiki@ambassadors.demo", password: DEMO_HEADMASTER_PASSWORD },
   { role: "Headmaster (Daniels)", email: "headmaster.daniels@ambassadors.demo", password: DEMO_HEADMASTER_PASSWORD },
+  { role: "Headmaster (Rosslyn)", email: "headmaster.rosslyn@ambassadors.demo", password: DEMO_HEADMASTER_PASSWORD },
 ] as const;
 
 export async function seedDemo(): Promise<boolean> {
@@ -321,16 +322,24 @@ export async function seedDemoTitles(): Promise<void> {
 }
 
 /**
- * Seeds read-only demo headmaster accounts for Rafiki Classical (with Virtue
- * Teams) and The Daniels Schools (school mode without Virtue Teams). Idempotent.
+ * Seeds read-only demo headmaster accounts for the partner schools:
+ * Rafiki Classical (with Virtue Teams), The Daniels Schools, and Rosslyn Academy.
+ * ICC Imara is a youth club and has no headmaster account. Idempotent.
  */
 export async function seedDemoHeadmasters(): Promise<void> {
   const ke = await one<{ id: number }>(`SELECT id FROM countries WHERE code = 'KE'`);
   if (!ke) return;
   const rafiki = await one<{ id: number }>(`SELECT id FROM intramurals WHERE slug = 'rafiki'`);
   const daniels = await one<{ id: number }>(`SELECT id FROM intramurals WHERE slug = 'daniels'`);
+  const rosslyn = await one<{ id: number }>(`SELECT id FROM intramurals WHERE slug = 'rosslyn'`);
   const hash = await bcrypt.hash(DEMO_HEADMASTER_PASSWORD, 10);
-  if (rafiki) {
+  const headmasters = [
+    rafiki && { email: "headmaster.rafiki@ambassadors.demo", name: "Dr. Grace Wanjiku", title: "Headmaster, Rafiki Classical", intramuralId: rafiki.id },
+    daniels && { email: "headmaster.daniels@ambassadors.demo", name: "Mr. Peter Ochieng", title: "Headmaster, The Daniels Schools", intramuralId: daniels.id },
+    rosslyn && { email: "headmaster.rosslyn@ambassadors.demo", name: "Dr. Sarah Mwangi", title: "Headmaster, Rosslyn Academy", intramuralId: rosslyn.id },
+  ].filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  for (const hm of headmasters) {
     await query(
       `INSERT INTO users (email, name, position_title, password_hash, role, status, country_id, headmaster_intramural_id)
        VALUES ($1, $2, $3, $4, 'headmaster', 'active', $5, $6)
@@ -340,20 +349,7 @@ export async function seedDemoHeadmasters(): Promise<void> {
              role = 'headmaster',
              status = 'active',
              headmaster_intramural_id = EXCLUDED.headmaster_intramural_id`,
-      ["headmaster.rafiki@ambassadors.demo", "Dr. Grace Wanjiku", "Headmaster — Rafiki Classical", hash, ke.id, rafiki.id],
-    );
-  }
-  if (daniels) {
-    await query(
-      `INSERT INTO users (email, name, position_title, password_hash, role, status, country_id, headmaster_intramural_id)
-       VALUES ($1, $2, $3, $4, 'headmaster', 'active', $5, $6)
-       ON CONFLICT (lower(email)) DO UPDATE
-         SET name = EXCLUDED.name,
-             position_title = EXCLUDED.position_title,
-             role = 'headmaster',
-             status = 'active',
-             headmaster_intramural_id = EXCLUDED.headmaster_intramural_id`,
-      ["headmaster.daniels@ambassadors.demo", "Mr. Peter Ochieng", "Headmaster — The Daniels Schools", hash, ke.id, daniels.id],
+      [hm.email, hm.name, hm.title, hash, ke.id, hm.intramuralId],
     );
   }
 }

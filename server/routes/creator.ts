@@ -106,8 +106,14 @@ creatorRoutes.post("/creator/users", async (req, res) => {
     if (input.headmasterIntramuralId == null) {
       throw new HttpError(400, "Select a school for this headmaster account");
     }
-    const school = await one(`SELECT id FROM intramurals WHERE id = $1 AND NOT archived`, [input.headmasterIntramuralId]);
+    const school = await one<{ id: number; slug: string; name: string }>(
+      `SELECT id, slug, name FROM intramurals WHERE id = $1 AND NOT archived`,
+      [input.headmasterIntramuralId],
+    );
     if (!school) throw new HttpError(400, "Selected school does not exist");
+    if (school.slug === "icc-imara") {
+      throw new HttpError(400, `${school.name} is a youth club and does not have a headmaster account`);
+    }
     headmasterIntramuralId = school.id;
   }
   const phone = input.phone ? normalizePhone(input.phone, country.prefix) : null;
@@ -187,8 +193,14 @@ creatorRoutes.patch("/creator/users/:id", async (req, res) => {
   if (nextRole === "headmaster") {
     const candidate = input.headmasterIntramuralId !== undefined ? input.headmasterIntramuralId : target.headmasterIntramuralId;
     if (candidate == null) throw new HttpError(400, "Select a school for this headmaster account");
-    const school = await one(`SELECT id FROM intramurals WHERE id = $1 AND NOT archived`, [candidate]);
+    const school = await one<{ id: number; slug: string; name: string }>(
+      `SELECT id, slug, name FROM intramurals WHERE id = $1 AND NOT archived`,
+      [candidate],
+    );
     if (!school) throw new HttpError(400, "Selected school does not exist");
+    if (school.slug === "icc-imara") {
+      throw new HttpError(400, `${school.name} is a youth club and does not have a headmaster account`);
+    }
     nextHeadmasterIntramuralId = school.id;
   }
   const roleOrSchoolChanged =

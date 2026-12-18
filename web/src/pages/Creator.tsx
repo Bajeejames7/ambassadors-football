@@ -334,11 +334,11 @@ function StaffEditor({ user, onClose, onSaved }: { user: any; onClose: () => voi
               onChange={(e) => setHeadmasterIntramuralId(Number(e.target.value))}
             >
               <option value={0}>Choose a single school…</option>
-              {(intramurals.data ?? []).map((i) => (
+              {(intramurals.data ?? []).filter((i) => i.slug !== "icc-imara").map((i) => (
                 <option key={i.id} value={i.id}>{i.name} ({i.countryName})</option>
               ))}
             </select>
-            <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one school only.</p>
+            <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one partner school only (youth clubs like ICC Imara do not have a headmaster).</p>
           </div>
         ) : (
           <p className="rounded-xl bg-page p-3 text-sm text-slate">{ROLE_LABEL[role]}s share equal, full-system access across all schools and clubs.</p>
@@ -486,11 +486,11 @@ function CreatePerson({ kind, onClose, onSaved }: { kind: "staff" | "parent"; on
                 onChange={(e) => setF({ ...f, headmasterIntramuralId: Number(e.target.value) })}
               >
                 <option value={0}>Choose a single school…</option>
-                {(intramurals.data ?? []).map((i) => (
+                {(intramurals.data ?? []).filter((i) => i.slug !== "icc-imara").map((i) => (
                   <option key={i.id} value={i.id}>{i.name} ({i.countryName})</option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one school only.</p>
+              <p className="mt-1 text-xs text-slate">Headmasters receive strictly read-only oversight for this one partner school only (youth clubs like ICC Imara do not have a headmaster).</p>
             </div>
           )}
           {kind === "parent" && (
