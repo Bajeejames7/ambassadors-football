@@ -42,7 +42,8 @@ export function StaffHome() {
         </div>
       ) : (
         <>
-          {items[0].nextSession && (
+          {/* Coaches see their next session up top; super admins oversee every school, so no single "Today" card. */}
+          {items[0].nextSession && !me!.isSuperAdmin && (
             <FixtureBoard
               s={{ ...(items[0].nextSession as Session), dayLabel: WEEKDAYS[new Date(`${items[0].nextSession.date}T00:00:00Z`).getUTCDay()], intramuralName: items[0].name }}
               footer={
