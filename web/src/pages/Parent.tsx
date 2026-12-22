@@ -105,16 +105,22 @@ type VirtueStanding = { id: string; name: string; color: string; points: number;
 function VirtueTeamCard({ standings, teamId, firstName }: { standings: VirtueStanding[]; teamId?: string; firstName: string }) {
   const mine = standings.find((t) => t.id === teamId);
   const max = Math.max(1, ...standings.map((t) => t.points));
+  // Dark text on light team colours (e.g. Wisdom's yellow), white on dark ones.
+  const light = (hex: string) => {
+    const n = parseInt(hex.replace("#", "").padEnd(6, "0").slice(0, 6), 16);
+    return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160;
+  };
+  const anyPoints = standings.some((t) => t.points > 0);
   return (
     <div className="sheet !p-0 overflow-hidden">
       {mine && (
-        <div className="p-4 text-white" style={{ background: mine.color }}>
+        <div className="p-4" style={{ background: mine.color, color: light(mine.color) ? "#0F2147" : "#fff" }}>
           <p className="text-sm font-semibold opacity-90">{firstName}'s virtue team</p>
           <div className="mt-1 flex items-end justify-between gap-3">
             <p className="display text-[2rem] leading-none">{mine.name}</p>
             <p className="text-right">
               <span className="display block text-[2rem] leading-none">{mine.points}</span>
-              <span className="text-xs font-semibold opacity-90">points · #{standings.findIndex((t) => t.id === mine.id) + 1} of {standings.length}</span>
+              <span className="text-xs font-semibold opacity-90">points{anyPoints ? ` · #${standings.findIndex((t) => t.id === mine.id) + 1} of ${standings.length}` : ""}</span>
             </p>
           </div>
           <p className="mt-2 text-sm font-semibold opacity-95">Today +{mine.today} · This week +{mine.week}</p>
@@ -212,7 +218,7 @@ export function ChildDashboard({ child, preview = false, summary = false }: { ch
             )}
           </>
         )}
-        <Link to={`/child/${child.id}`} className="btn-primary mt-6 flex min-h-12 w-full justify-center">
+        <Link to={`/child/${child.id}`} className="btn mt-6 flex min-h-12 w-full justify-center bg-[#F3C24B] text-center font-bold text-[#0F2147] hover:brightness-105">
           See {child.firstName}'s full page: attendance, progress, coach notes
         </Link>
       </div>
