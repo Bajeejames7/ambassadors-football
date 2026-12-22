@@ -8,7 +8,7 @@ export function GlobalFooter({ tone = "dark", className = "" }: { tone?: "dark" 
   return (
     <footer className={`w-full ${className}`} aria-label="Powered by Hazina Technologies">
       <div
-        className="@container relative isolate overflow-hidden py-6 sm:py-8"
+        className="@container relative isolate overflow-hidden py-3.5 sm:py-4"
         style={{
           // Blend into whatever is behind: soft fade on all four edges.
           maskImage:
@@ -31,28 +31,28 @@ export function GlobalFooter({ tone = "dark", className = "" }: { tone?: "dark" 
           }}
         />
         {/* Glowing rails top and bottom */}
-        <div aria-hidden className="absolute inset-x-0 top-3 -z-10 h-px bg-gradient-to-r from-transparent via-sky-400 to-transparent shadow-[0_0_12px_2px_rgb(56_189_248_/_0.55)]" />
-        <div aria-hidden className="absolute inset-x-0 bottom-3 -z-10 h-px bg-gradient-to-r from-transparent via-sky-400 to-transparent shadow-[0_0_12px_2px_rgb(56_189_248_/_0.55)]" />
+        <div aria-hidden className="absolute inset-x-0 top-1.5 -z-10 h-px bg-gradient-to-r from-transparent via-sky-400 to-transparent shadow-[0_0_12px_2px_rgb(56_189_248_/_0.55)]" />
+        <div aria-hidden className="absolute inset-x-0 bottom-1.5 -z-10 h-px bg-gradient-to-r from-transparent via-sky-400 to-transparent shadow-[0_0_12px_2px_rgb(56_189_248_/_0.55)]" />
 
         {/* Angled light panels in the corners */}
-        <Panel className="left-0 top-3" clip="polygon(0 0, 100% 0, 78% 100%, 0 100%)" />
-        <Panel className="right-0 top-3" clip="polygon(0 0, 100% 0, 100% 100%, 22% 100%)" />
-        <Panel className="bottom-3 left-0" clip="polygon(0 0, 78% 0, 100% 100%, 0 100%)" flip />
-        <Panel className="bottom-3 right-0" clip="polygon(22% 0, 100% 0, 100% 100%, 0 100%)" flip />
-        <Stripes className="left-[16%] top-5 hidden @3xl:flex" />
-        <Stripes className="bottom-5 right-[16%] hidden @3xl:flex" />
+        <Panel className="left-0 top-1.5" clip="polygon(0 0, 100% 0, 78% 100%, 0 100%)" />
+        <Panel className="right-0 top-1.5" clip="polygon(0 0, 100% 0, 100% 100%, 22% 100%)" />
+        <Panel className="bottom-1.5 left-0" clip="polygon(0 0, 78% 0, 100% 100%, 0 100%)" flip />
+        <Panel className="bottom-1.5 right-0" clip="polygon(22% 0, 100% 0, 100% 100%, 0 100%)" flip />
+        <Stripes className="left-[16%] top-3 hidden @3xl:flex" />
+        <Stripes className="bottom-3 right-[16%] hidden @3xl:flex" />
 
         {/* Circuit traces left and right */}
         <Circuit className="left-0" />
         <Circuit className="right-0 -scale-x-100" />
 
         {/* The mark */}
-        <div className="relative flex items-center justify-center gap-3 px-4 sm:gap-5">
-          <HazinaMark className="h-14 w-14 shrink-0 sm:h-20 sm:w-20" />
+        <div className="relative flex items-center justify-center gap-2.5 px-3 sm:gap-3.5">
+          <HazinaMark className="h-10 w-10 shrink-0 sm:h-12 sm:w-12" />
           <div className="min-w-0 text-left leading-none">
-            <p className="text-[11px] font-extrabold tracking-[0.22em] text-white sm:text-sm">POWERED BY</p>
+            <p className="text-[8px] font-extrabold tracking-[0.22em] text-white sm:text-[10px]">POWERED BY</p>
             <p
-              className="mt-1 text-[2.1rem] font-black tracking-tight sm:text-5xl"
+              className="mt-0.5 text-[1.45rem] font-black tracking-tight sm:text-3xl"
               style={{
                 background: "linear-gradient(180deg, #7dd3fc 0%, #38bdf8 40%, #2563eb 100%)",
                 WebkitBackgroundClip: "text",
@@ -64,7 +64,7 @@ export function GlobalFooter({ tone = "dark", className = "" }: { tone?: "dark" 
               HAZINA
             </p>
             <p
-              className="mt-0.5 text-[0.95rem] font-black tracking-[0.06em] sm:text-2xl"
+              className="text-[0.66rem] font-black tracking-[0.06em] sm:text-sm"
               style={{
                 background: "linear-gradient(180deg, #60a5fa, #1d4ed8)",
                 WebkitBackgroundClip: "text",
@@ -77,14 +77,14 @@ export function GlobalFooter({ tone = "dark", className = "" }: { tone?: "dark" 
             </p>
           </div>
         </div>
-        <div className="relative mt-3 flex justify-center px-4 sm:mt-4">
-          <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/70 bg-[#0b1d45]/80 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white shadow-[0_0_14px_rgb(56_189_248_/_0.35),inset_0_0_10px_rgb(56_189_248_/_0.15)] sm:px-5 sm:text-xs">
-            <span className="h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_2px_rgb(103_232_249_/_0.8)]" aria-hidden />
+        <div className="relative mt-2 flex justify-center px-3">
+          <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/70 bg-[#0b1d45]/80 px-3 py-1 text-[8.5px] font-bold uppercase tracking-[0.14em] text-white shadow-[0_0_14px_rgb(56_189_248_/_0.35),inset_0_0_10px_rgb(56_189_248_/_0.15)] sm:px-4 sm:text-[10px]">
+            <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_2px_rgb(103_232_249_/_0.8)]" aria-hidden />
             Official technology partner
           </span>
         </div>
       </div>
-      <p className={`pb-3 text-center text-xs ${isDark ? "text-white/55" : "text-navy/60"}`}>© {new Date().getFullYear()} Hazina Technologies</p>
+      <p className={`pb-2 text-center text-[11px] ${isDark ? "text-white/55" : "text-navy/60"}`}>© 2027 Hazina Technologies</p>
     </footer>
   );
 }
@@ -93,7 +93,7 @@ function Panel({ className, clip, flip = false }: { className: string; clip: str
   return (
     <div
       aria-hidden
-      className={`absolute -z-10 h-[38%] w-[26%] ${className}`}
+      className={`absolute -z-10 h-[34%] w-[24%] ${className}`}
       style={{
         clipPath: clip,
         background: flip
