@@ -47,7 +47,7 @@ creatorRoutes.get("/creator/users", async (req, res) => {
   const countryId = req.query.countryId ? Number(req.query.countryId) : null;
   const users = await query(
     `SELECT u.id, u.email, u.phone, u.name, u.position_title AS "positionTitle", u.role, u.status, u.country_id AS "countryId", c.name AS country, u.created_at AS "createdAt",
-            u.headmaster_intramural_id AS "headmasterIntramuralId", hm.name AS "headmasterIntramuralName",
+            u.headmaster_intramural_id AS "headmasterIntramuralId", hm.name AS "headmasterIntramuralName", nullif(u.avatar, '') AS "avatarUrl",
             coalesce((SELECT array_agg(intramural_id ORDER BY intramural_id) FROM user_intramurals WHERE user_id = u.id), '{}') AS intramurals,
             coalesce((SELECT json_agg(json_build_object(
                           'intramuralId', ui.intramural_id,

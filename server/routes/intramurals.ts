@@ -25,7 +25,8 @@ const INTRAMURAL_FIELDS = `
 export async function ensureUpcomingSessions(intramuralId: number): Promise<void> {
   const i = await one(
     `SELECT i.session_weekday AS wd, i.session_start AS st, i.session_end AS en, i.location, i.dress_code AS dress,
-            i.default_schedule AS sched, i.default_roles AS roles, c.time_zone AS tz
+            i.default_schedule AS sched, i.default_roles AS roles, c.time_zone AS tz,
+            to_char(i.term_end, 'YYYY-MM-DD') AS "termEnd"
        FROM intramurals i JOIN countries c ON c.id = i.country_id WHERE i.id = $1`,
     [intramuralId],
   );
@@ -39,7 +40,11 @@ export async function ensureUpcomingSessions(intramuralId: number): Promise<void
     [intramuralId, now, i.wd],
   );
   const first = nextWeekday(i.wd, now);
-  const dates = Array.from({ length: 6 }, (_, k) => addDays(first, k * 7));
+  // Through the end of term (so parents see the whole term), at least 6 weeks, at most 26.
+  const weeksToTermEnd = i.termEnd && i.termEnd > first
+    ? Math.floor((Date.parse(`${i.termEnd}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / (7 * 86_400_000)) + 1
+    : 0;
+  const dates = Array.from({ length: Math.min(26, Math.max(6, weeksToTermEnd)) }, (_, k) => addDays(first, k * 7));
   const roles = (i.roles as string[]).map((role) => ({ role, userId: null }));
   await query(
     `INSERT INTO sessions (intramural_id, date, kind, start_time, end_time, location, dress_code, schedule, roles)

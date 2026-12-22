@@ -118,6 +118,26 @@ accountRoutes.patch("/me", async (req, res) => {
   res.json(await loadMe(user.id));
 });
 
+// Profile picture (WhatsApp style): the phone crops and shrinks it to a small square JPEG first.
+const avatarInput = z.object({
+  image: z.string().max(200_000, "That picture is too big").regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/, "Choose a JPEG, PNG or WebP picture"),
+});
+
+accountRoutes.put("/me/avatar", async (req, res) => {
+  const user = me(req);
+  if (user.previewBy) throw new HttpError(403, "Preview is read-only");
+  const { image } = avatarInput.parse(req.body);
+  await query(`UPDATE users SET avatar = $2 WHERE id = $1`, [user.id, image]);
+  res.json(await loadMe(user.id));
+});
+
+accountRoutes.delete("/me/avatar", async (req, res) => {
+  const user = me(req);
+  if (user.previewBy) throw new HttpError(403, "Preview is read-only");
+  await query(`UPDATE users SET avatar = '' WHERE id = $1`, [user.id]);
+  res.json(await loadMe(user.id));
+});
+
 accountRoutes.post("/me/password", async (req, res) => {
   const user = me(req);
   const input = z.object({ current: z.string(), next: password }).parse(req.body);

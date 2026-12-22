@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth";
 import { useNotifications } from "../lib/queries";
 import { dateTime12, formatAuthor, PERMISSION_LABELS } from "../lib/format";
 import { Empty, Modal, NameInput, Notice, PageTitle, SectionTitle, Spinner } from "../components/ui";
+import { AvatarEditor } from "../components/Avatar";
 import { InstallApp } from "../components/InstallApp";
 import { GlobalFooter } from "../components/GlobalFooter";
 import { asset } from "../lib/base";
@@ -112,6 +113,9 @@ export function AccountPage() {
     <>
       <PageTitle banner title="Account" sub={`${roleSub} · ${me!.email}`} />
       <form onSubmit={saveProfile} className="sheet grid gap-3">
+        <div className="flex justify-center pb-1">
+          <AvatarEditor />
+        </div>
         <div><label className="label" htmlFor="an">Name</label><NameInput id="an" value={name} onChange={setName} required /></div>
         {me!.isSuperAdmin && (
           <div>

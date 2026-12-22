@@ -109,6 +109,8 @@ export interface Me {
   phone: string | null;
   name: string;
   positionTitle: string;
+  /** Profile picture as a data URL, or null. */
+  avatarUrl: string | null;
   role: Role;
   status: "pending" | "active" | "suspended";
   countryId: number | null;
@@ -197,7 +199,7 @@ export function isCreatorEmail(email: string): boolean {
 export async function loadMe(userId: number): Promise<(Me & { tokenVersion: number }) | null> {
   const row = await one(
     `SELECT id, email, phone, name, position_title AS "positionTitle", role, status, country_id AS "countryId",
-            headmaster_intramural_id AS "headmasterIntramuralId",
+            headmaster_intramural_id AS "headmasterIntramuralId", nullif(avatar, '') AS "avatarUrl",
             must_change_password AS "mustChangePassword", token_version AS "tokenVersion"
        FROM users WHERE id = $1`,
     [userId],
@@ -247,6 +249,9 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
   }
   const assignedIds = visibleAssigned.map((a) => a.id);
   const headmasterIntramuralId: number | null = isHeadmaster ? (row.headmasterIntramuralId ?? null) : null;
+  // A parent whose school a Super Admin chose sees only that school (and only children there).
+  const parentLocked = effectiveRole === "parent" && assignedIds.length > 0;
+  const visibleKids = parentLocked ? kids.filter((k) => assignedIds.includes(k.intramuralId)) : kids;
   return {
     ...row,
     positionTitle: row.positionTitle ?? "",
@@ -261,8 +266,10 @@ export async function loadMe(userId: number): Promise<(Me & { tokenVersion: numb
     intramuralRoles,
     ageGroupsByIntramural,
     grants,
-    children: kids.map((k) => k.id),
-    childIntramurals: [...new Set([...kids.map((k) => k.intramuralId), ...(effectiveRole === "parent" ? assignedIds : [])])],
+    children: visibleKids.map((k) => k.id),
+    childIntramurals: parentLocked
+      ? assignedIds
+      : [...new Set([...kids.map((k) => k.intramuralId), ...(effectiveRole === "parent" ? assignedIds : [])])],
   };
 }
 

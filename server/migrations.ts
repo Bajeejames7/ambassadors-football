@@ -637,6 +637,13 @@ const migrations: { id: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS headmaster_messages_school ON headmaster_messages (intramural_id, created_at DESC);
     `,
   },
+  {
+    id: "008_profile_pictures",
+    sql: `
+      -- Profile picture for every account (a small square JPEG as a data URL, set from the Account page).
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar text NOT NULL DEFAULT '';
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {

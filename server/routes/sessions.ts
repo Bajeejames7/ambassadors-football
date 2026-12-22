@@ -48,9 +48,11 @@ sessionRoutes.get("/sessions/upcoming", async (req, res) => {
   const rows = await query(
     `SELECT ${SESSION_FIELDS}, i.name AS "intramuralName", i.color, i.short_code AS "shortCode"
        FROM sessions s JOIN intramurals i ON i.id = s.intramural_id
-      WHERE s.intramural_id = ANY($1) AND s.date BETWEEN current_date - 1 AND current_date + 35
-      ORDER BY s.date, s.start_time LIMIT 40`,
-    [visible],
+      WHERE s.intramural_id = ANY($1) AND s.date >= current_date - 1
+        AND s.date <= CASE WHEN $2 THEN greatest(current_date + 35, coalesce(i.term_end, current_date + 35)) ELSE current_date + 35 END
+      ORDER BY s.date, s.start_time LIMIT $3`,
+    // Parents see the whole term; staff see five weeks.
+    [visible, user.role === "parent", user.role === "parent" ? 200 : 40],
   );
   res.json(rows.map((r) => decorate(user.role === "parent" ? { ...r, roles: undefined } : r)));
 });

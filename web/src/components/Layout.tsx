@@ -5,6 +5,7 @@ import { useAuth } from "../lib/auth";
 import { useOffline } from "../lib/offline";
 import { useNotifications } from "../lib/queries";
 import { Parent3D } from "./Parent3D";
+import { Avatar } from "./Avatar";
 import { InstallApp } from "./InstallApp";
 import { GlobalFooter } from "./GlobalFooter";
 import { useLocation } from "react-router-dom";
@@ -108,7 +109,7 @@ export function Layout() {
               aria-label="Account"
               className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"
             >
-              <UserRound className="h-5 w-5" aria-hidden />
+              <Avatar name={me!.name} src={me!.avatarUrl} size={36} />
             </Link>
           </div>
           <SyncBar />

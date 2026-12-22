@@ -864,6 +864,32 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     expect((await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(parent))).status).toBe(403);
   });
 
+  it("a parent tied to a school sees only that school; everyone can set a profile picture", async () => {
+    // Tied to Daniels, but linked to a Rafiki child: the Rafiki child and school stay hidden.
+    await api().post("/api/creator/parents").set(auth(admin)).send({
+      countryId: KE, name: "Locked Parent", email: "locked@test.org", phone: "0722888777", password: "password1",
+      intramuralIds: [daniels], playerIds: [childId],
+    }).expect(201);
+    const locked = await login("locked@test.org", "password1", "parents");
+    const programs = (await api().get("/api/parent/programs").set(auth(locked)).expect(200)).body;
+    expect(programs.map((p: { id: number }) => p.id)).toEqual([daniels]);
+    expect((await api().get("/api/parent/children").set(auth(locked)).expect(200)).body.children).toHaveLength(0);
+    expect((await api().get(`/api/intramurals/${rafiki}`).set(auth(locked))).status).toBe(403);
+    const up = (await api().get("/api/sessions/upcoming").set(auth(locked)).expect(200)).body;
+    expect(up.every((s: { intramuralId: number }) => s.intramuralId === daniels)).toBe(true);
+
+    // A parent with no chosen school still sees every school to register with.
+    expect((await api().get("/api/parent/programs").set(auth(parent)).expect(200)).body.length).toBeGreaterThan(1);
+
+    // Profile pictures for any account.
+    const img = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP8=";
+    const after = (await api().put("/api/me/avatar").set(auth(coach)).send({ image: img }).expect(200)).body;
+    expect(after.avatarUrl).toBe(img);
+    expect((await api().get("/api/me").set(auth(coach)).expect(200)).body.avatarUrl).toBe(img);
+    expect((await api().put("/api/me/avatar").set(auth(parent)).send({ image: "javascript:alert(1)" })).status).toBe(400);
+    expect((await api().delete("/api/me/avatar").set(auth(coach)).expect(200)).body.avatarUrl).toBeNull();
+  });
+
   it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
     expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
     expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);

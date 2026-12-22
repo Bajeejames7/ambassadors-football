@@ -389,8 +389,14 @@ coachingRoutes.get("/parent/programs", async (req, res) => {
          LEFT JOIN airtable_configs a ON a.intramural_id = i.id
          LEFT JOIN payment_configs pc ON pc.intramural_id = i.id
         WHERE NOT i.archived AND ($1::int IS NULL OR i.country_id = $1)
+          AND ($3::int[] IS NULL OR i.id = ANY($3::int[]))
         ORDER BY (i.id = ANY($2::int[])) DESC, i.position, i.name`,
-      [user.isSuperAdmin ? null : user.countryId, user.childIntramurals],
+      [
+        user.isSuperAdmin ? null : user.countryId,
+        user.childIntramurals,
+        // Parents a Super Admin tied to a school only see that school.
+        user.role === "parent" && user.intramurals.length > 0 ? user.intramurals : null,
+      ],
     ),
   );
 });

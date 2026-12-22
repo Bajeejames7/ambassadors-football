@@ -18,6 +18,8 @@ export interface Me {
   phone: string | null;
   name: string;
   positionTitle?: string;
+  /** Profile picture as a data URL, or null. */
+  avatarUrl?: string | null;
   role: Role;
   status: "pending" | "active" | "suspended";
   countryId: number | null;

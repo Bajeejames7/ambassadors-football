@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 import { allowed, useAuth } from "../lib/auth";
 import { AGE_GROUPS, dateTime12, formatAuthor, money, privilegeMetaFor, WEEKDAYS } from "../lib/format";
 import { Empty, ErrorNote, Modal, NameInput, Notice, PageTitle, Spinner, Tabs } from "../components/ui";
+import { Avatar } from "../components/Avatar";
 import { ChildDashboard, type Child } from "./Parent";
 
 const ROLE_LABEL: Record<string, string> = { super_admin: "Super Admin", admin: "Admin", coach: "Coach", headmaster: "Headmaster", parent: "Parent" };
@@ -57,11 +58,38 @@ function useAllIntramurals() {
 
 // ---- Staff & Coaches ----------------------------------------------------------------------
 
+interface StaffUserRow {
+  id: number;
+  name: string;
+  avatarUrl?: string | null;
+  email: string;
+  phone?: string | null;
+  positionTitle?: string | null;
+  role: string;
+  status: string;
+  isCreator?: boolean;
+  countryId?: number | null;
+  headmasterIntramuralId?: number | null;
+  intramurals?: number[];
+  assignments: any[];
+}
+
+interface ParentUserRow {
+  id: number;
+  name: string;
+  avatarUrl?: string | null;
+  email: string;
+  phone?: string | null;
+  status: string;
+  intramurals?: number[];
+  children: any[];
+}
+
 function Staff() {
   const qc = useQueryClient();
   const { me } = useAuth();
   const [removeError, setRemoveError] = useState("");
-  const removeUser = async (u: any) => {
+  const removeUser = async (u: StaffUserRow) => {
     if (!confirm(`Remove ${u.name}'s account? This cannot be undone.`)) return;
     setRemoveError("");
     try {
@@ -71,11 +99,11 @@ function Staff() {
       setRemoveError((err as Error).message);
     }
   };
-  const users = useQuery({ queryKey: ["creator-users", "staff"], queryFn: () => api<any[]>("/creator/users?kind=staff") });
+  const users = useQuery({ queryKey: ["creator-users", "staff"], queryFn: () => api<StaffUserRow[]>("/creator/users?kind=staff") });
   const intramurals = useAllIntramurals();
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
-  const [open, setOpen] = useState<any | null>(null);
+  const [open, setOpen] = useState<StaffUserRow | null>(null);
   const [creating, setCreating] = useState(false);
   const names = new Map((intramurals.data ?? []).map((i) => [i.id, i.shortCode ?? i.name]));
   const list = useMemo(() => (users.data ?? []).filter((u) =>
@@ -101,6 +129,7 @@ function Staff() {
         {list.map((u) => (
           <li key={u.id} className="flex items-center gap-2">
             <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2.5 text-left" onClick={() => setOpen(u)}>
+              <Avatar name={u.name} src={u.avatarUrl} size={36} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-bold text-navy">
                   {u.name}
@@ -571,11 +600,11 @@ function Parents() {
   const copy = async () => {
     try { await navigator.clipboard.writeText(PORTAL_URL); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* ignore */ }
   };
-  const parents = useQuery({ queryKey: ["creator-parents"], queryFn: () => api<any[]>("/creator/parents"), enabled: canManage || canPreview });
+  const parents = useQuery({ queryKey: ["creator-parents"], queryFn: () => api<ParentUserRow[]>("/creator/parents"), enabled: canManage || canPreview });
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState<any | null>(null);
+  const [open, setOpen] = useState<ParentUserRow | null>(null);
   const [creating, setCreating] = useState(false);
-  const removeParent = async (p: any) => {
+  const removeParent = async (p: ParentUserRow) => {
     if (!confirm(`Remove ${p.name}'s parent account? Their children's records stay.`)) return;
     setPreviewError("");
     try {
@@ -610,12 +639,15 @@ function Parents() {
           {list.map((p) => (
             <li key={p.id} className="sheet">
               <div className="flex items-start gap-3">
-                <button className="min-w-0 flex-1 text-left" onClick={() => canManage && setOpen(p)}>
-                  <p className="font-bold text-navy">{p.name} {p.status !== "active" && <span className={`chip ml-1 ${p.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{p.status}</span>}</p>
-                  <p className="truncate text-sm text-slate">{p.phone ?? "No phone"} · {p.email}</p>
-                  <p className="mt-1 text-sm">
-                    {p.children.length ? p.children.map((c: any) => `${c.name} (${c.category || "?"}, ${c.intramuralName})${c.verified ? "" : " · to confirm"}`).join("; ") : <span className="text-slate">No children linked</span>}
-                  </p>
+                <button className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => canManage && setOpen(p)}>
+                  <Avatar name={p.name} src={p.avatarUrl} size={36} className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-navy">{p.name} {p.status !== "active" && <span className={`chip ml-1 ${p.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{p.status}</span>}</p>
+                    <p className="truncate text-sm text-slate">{p.phone ?? "No phone"} · {p.email}</p>
+                    <p className="mt-1 text-sm">
+                      {p.children.length ? p.children.map((c: any) => `${c.name} (${c.category || "?"}, ${c.intramuralName})${c.verified ? "" : " · to confirm"}`).join("; ") : <span className="text-slate">No children linked</span>}
+                    </p>
+                  </div>
                 </button>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
