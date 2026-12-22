@@ -112,10 +112,11 @@ export function SchedulePage() {
           <p className="text-xs font-bold uppercase tracking-wide text-slate">Today</p>
           {todays.length ? (
             todays.map((s) => (
-              <p key={s.id} className="mt-1 text-[15px]">
-                <span className="font-bold text-navy">{s.intramuralName} · {sessionLabel(s)}</span>
-                {s.cancelled ? <span className="chip ml-2 bg-bad text-white">Cancelled</span> : <span className="display ml-2 text-lg text-navy">{s.timeLabel}</span>}
-              </p>
+              <div key={s.id} className="mt-1">
+                <p className="text-[15px] font-bold text-navy">{s.intramuralName} · {sessionLabel(s)}</p>
+                {s.cancelled ? <span className="chip mt-1 bg-bad text-white">Cancelled</span> : <p className="display text-2xl text-navy">{s.timeLabel}</p>}
+                {s.location && <p className="text-sm text-slate">Pitch: {s.location}</p>}
+              </div>
             ))
           ) : (
             <p className="mt-1 text-[15px] text-slate">No session today.</p>
@@ -126,7 +127,7 @@ export function SchedulePage() {
       <div className="grid gap-5">
         {[...byDate].map(([date, list]) => (
           <section key={date}>
-            <h2 className="condensed mb-2 text-lg text-navy">{longDate(date)}{date === todayStr && <span className="chip ml-2 bg-[#F3C24B] text-navy">Today</span>}</h2>
+            <h2 className="condensed mb-2 text-lg text-navy">{longDate(date)}{date === todayStr && <span className="chip ml-2 bg-[#F3C24B]" style={{ color: "#0F2147" }}>Today</span>}</h2>
             <ul className="grid gap-3">
               {list.map((s) => {
                 const body = (
