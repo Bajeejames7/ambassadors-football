@@ -74,7 +74,9 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   connectionListeners.forEach((l) => l(true));
   const body = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && token && !path.startsWith("/auth/")) signedOut();
+    // Signed out (token expired, password changed elsewhere, or another tab signed
+    // out): go back to the sign-in page instead of showing "Please sign in".
+    if (res.status === 401 && !path.startsWith("/auth/")) signedOut();
     throw new ApiError(res.status, body?.error ?? "Something went wrong. Try again.", body);
   }
   return body as T;

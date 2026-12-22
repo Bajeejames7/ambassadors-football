@@ -82,6 +82,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (getToken()) setToken(getToken());
   }, [refresh, signOut]);
 
+  // Keep every open tab in step: signing in or out in one tab applies to all.
+  useEffect(() => {
+    if (inPreview()) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "af.token") return;
+      if (!e.newValue) setMe(null);
+      else void refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [refresh]);
+
   return <Ctx.Provider value={{ me, signIn, signOut, refresh }}>{children}</Ctx.Provider>;
 }
 

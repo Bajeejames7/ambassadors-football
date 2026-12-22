@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Eye, Globe2, KeyRound, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { Copy, Eye, Globe2, KeyRound, Pencil, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { openPreview, PORTAL_URL } from "../lib/portal";
 import { PaymentConfiguration, PrivilegeControl } from "./Control";
 import { api } from "../lib/api";
@@ -59,6 +59,18 @@ function useAllIntramurals() {
 
 function Staff() {
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const [removeError, setRemoveError] = useState("");
+  const removeUser = async (u: any) => {
+    if (!confirm(`Remove ${u.name}'s account? This cannot be undone.`)) return;
+    setRemoveError("");
+    try {
+      await api(`/creator/users/${u.id}`, { method: "DELETE" });
+      void qc.invalidateQueries({ queryKey: ["creator-users"] });
+    } catch (err) {
+      setRemoveError((err as Error).message);
+    }
+  };
   const users = useQuery({ queryKey: ["creator-users", "staff"], queryFn: () => api<any[]>("/creator/users?kind=staff") });
   const intramurals = useAllIntramurals();
   const [q, setQ] = useState("");
@@ -84,10 +96,11 @@ function Staff() {
         </select>
         <button className="btn-primary" onClick={() => setCreating(true)}><UserPlus className="h-4 w-4" /> Add a person</button>
       </div>
+      {removeError && <Notice tone="bad">{removeError}</Notice>}
       <ul className="sheet divide-y divide-line py-1">
         {list.map((u) => (
-          <li key={u.id}>
-            <button className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left" onClick={() => setOpen(u)}>
+          <li key={u.id} className="flex items-center gap-2">
+            <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2.5 text-left" onClick={() => setOpen(u)}>
               <div className="min-w-0 flex-1">
                 <p className="truncate font-bold text-navy">
                   {u.name}
@@ -106,6 +119,11 @@ function Staff() {
               {u.status !== "active" && <span className={`chip ${u.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{u.status}</span>}
               <span className={`chip shrink-0 ${u.role === "super_admin" ? "bg-navy text-white" : u.role === "admin" ? "bg-brand/10 text-brand" : u.role === "headmaster" ? "bg-good/15 text-good" : "bg-page text-slate"}`}>{ROLE_LABEL[u.role]}</span>
             </button>
+            {!u.isCreator && u.id !== me!.id && (
+              <button onClick={() => removeUser(u)} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-bad/10 hover:text-bad" aria-label={`Remove ${u.name}`} title="Remove account">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </li>
         ))}
         {list.length === 0 && <li className="py-3 text-slate">Nobody matches.</li>}
@@ -557,6 +575,16 @@ function Parents() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<any | null>(null);
   const [creating, setCreating] = useState(false);
+  const removeParent = async (p: any) => {
+    if (!confirm(`Remove ${p.name}'s parent account? Their children's records stay.`)) return;
+    setPreviewError("");
+    try {
+      await api(`/creator/users/${p.id}`, { method: "DELETE" });
+      void qc.invalidateQueries({ queryKey: ["creator-parents"] });
+    } catch (err) {
+      setPreviewError((err as Error).message);
+    }
+  };
   if (parents.isLoading) return <Spinner />;
   if (parents.error) return <ErrorNote error={parents.error} />;
   const list = parents.data!.filter((p) => `${p.name} ${p.email} ${p.phone ?? ""} ${p.children.map((c: any) => c.name).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
@@ -589,8 +617,16 @@ function Parents() {
                     {p.children.length ? p.children.map((c: any) => `${c.name} (${c.category || "?"}, ${c.intramuralName})${c.verified ? "" : " · to confirm"}`).join("; ") : <span className="text-slate">No children linked</span>}
                   </p>
                 </button>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {canManage && (
+                  <button onClick={() => setOpen(p)} className="btn-ghost min-h-11 px-3" aria-label={`Edit ${p.name}`}><Pencil className="h-4 w-4" /> Edit, link children, password</button>
+                )}
                 {canPreview && (
-                  <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-11 shrink-0 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
+                  <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-11 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
+                )}
+                {canManage && (
+                  <button onClick={() => removeParent(p)} className="btn-ghost min-h-11 px-3 text-bad" aria-label={`Remove ${p.name}`}><Trash2 className="h-4 w-4" /> Remove</button>
                 )}
               </div>
             </li>
