@@ -6,7 +6,7 @@ import {
 } from "../auth.js";
 import { config } from "../config.js";
 import { one, query, transaction } from "../db.js";
-import { isDate, today } from "../util.js";
+import { addDays, isDate, today, weekdayOf } from "../util.js";
 import { CONFIG_FIELDS, ensureTermFees, paymentCard } from "../lib/termfees.js";
 import { callbackUrl, syncDarajaSettings, testDarajaConnection } from "../lib/mpesa.js";
 
@@ -337,6 +337,23 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   const hasVirtueTeams = Boolean(player.hasVirtueTeams);
   const teams = hasVirtueTeams ? ((player.teams as { id: string; name: string; color: string }[]) ?? []) : [];
   const team = hasVirtueTeams ? teams.find((t) => t.id === player.team || t.name === player.team) ?? null : null;
+  // Virtue team standings this year, with today and this week, for the parent's view.
+  let virtueStandings: { id: string; name: string; color: string; points: number; today: number; week: number }[] | null = null;
+  if (hasVirtueTeams) {
+    const now = today();
+    const monday = addDays(now, -((weekdayOf(now) + 6) % 7));
+    const rows = await query<{ team: string; points: number; today: number; week: number }>(
+      `SELECT team, coalesce(sum(points), 0)::int AS points,
+              coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date = $2::date), 0)::int AS today,
+              coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date >= $3::date), 0)::int AS week
+         FROM tally_events WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $4::date GROUP BY team`,
+      [p.intramuralId, now, monday, `${now.slice(0, 4)}-01-01`],
+    );
+    const by = new Map(rows.map((r) => [r.team, r]));
+    virtueStandings = teams
+      .map((t) => ({ ...t, points: Number(by.get(t.id)?.points ?? 0), today: Number(by.get(t.id)?.today ?? 0), week: Number(by.get(t.id)?.week ?? 0) }))
+      .sort((a, b) => b.points - a.points);
+  }
   const counts = attendance.reduce(
     (acc, a) => {
       if (a.status === "present" || a.status === "late") acc.attended += 1;
@@ -349,6 +366,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   const { teams: _t, requirements, airtableFormUrl, location, dressCode, categories, sessionWeekday, sessionStart, sessionEnd, ...rest } = player;
   res.json({
     player: { ...rest, hasVirtueTeams, team },
+    virtueStandings,
     coaches: coaches.map((c) => c.name),
     coachDetails: coaches.map((c) => ({
       name: c.name,

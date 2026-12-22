@@ -275,13 +275,22 @@ export function PaymentCard({ o, childName, preview, onPaid }: { o: Overview; ch
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-slate">{p.termLabel || "Fees"}</p>
-          <p className={`display mt-1 text-[2.2rem] ${p.balance > 0 ? "extrude text-navy" : "extrude-good text-good"}`}>
-            {p.balance > 0 ? money(p.balance, p.currency) : p.termFee ? money(p.termFee, p.currency) : money(0, p.currency)}
-          </p>
-          <p className="text-sm text-slate">
-            {p.balance > 0 ? "Due" : "Paid"}{p.termFee ? ` · fee ${money(p.termFee, p.currency)}` : ""}
-            {p.deadline && p.balance > 0 ? ` · by ${shortDate(p.deadline)}` : ""}
-          </p>
+          {p.status === "none" ? (
+            <>
+              <p className="display mt-1 text-[2.2rem] text-slate">No fee set yet</p>
+              <p className="text-sm text-slate">The school will post this term's fee here.</p>
+            </>
+          ) : (
+            <>
+              <p className={`display mt-1 text-[2.2rem] ${p.balance > 0 ? "extrude text-navy" : "extrude-good text-good"}`}>
+                {p.balance > 0 ? money(p.balance, p.currency) : p.termFee ? money(p.termFee, p.currency) : money(0, p.currency)}
+              </p>
+              <p className="text-sm text-slate">
+                {p.balance > 0 ? "Due" : "Paid"}{p.termFee ? ` · fee ${money(p.termFee, p.currency)}` : ""}
+                {p.deadline && p.balance > 0 ? ` · by ${shortDate(p.deadline)}` : ""}
+              </p>
+            </>
+          )}
         </div>
         <span className={`chip mt-1 ${s.cls}`}>{s.label}</span>
       </div>

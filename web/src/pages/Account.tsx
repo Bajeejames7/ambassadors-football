@@ -103,9 +103,14 @@ export function AccountPage() {
           : me!.role === "headmaster"
             ? "Headmaster"
             : "Parent";
+  const trimmedPosition = me!.positionTitle?.trim() ?? "";
+  const roleSub =
+    !trimmedPosition || trimmedPosition.toLowerCase() === roleLabel.toLowerCase()
+      ? roleLabel
+      : `${trimmedPosition} (${roleLabel})`;
   return (
     <>
-      <PageTitle banner title="Account" sub={`${me!.positionTitle ? `${me!.positionTitle} (${roleLabel})` : roleLabel} · ${me!.email}`} />
+      <PageTitle banner title="Account" sub={`${roleSub} · ${me!.email}`} />
       <form onSubmit={saveProfile} className="sheet grid gap-3">
         <div><label className="label" htmlFor="an">Name</label><NameInput id="an" value={name} onChange={setName} required /></div>
         {me!.isSuperAdmin && (

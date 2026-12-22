@@ -76,7 +76,7 @@ export function ParentHome() {
           ))}
         </div>
       )}
-      <ChildDashboard key={child.id} child={child} />
+      <ChildDashboard key={child.id} child={child} summary />
     </>
   );
 }
@@ -99,7 +99,44 @@ export function ChildRoute() {
  * One child's progress. `preview` is the admin's read-only view of what the
  * parent sees (Creator Control → Parents → Preview): no parent-only actions.
  */
-export function ChildDashboard({ child, preview = false }: { child: Child; preview?: boolean }) {
+type VirtueStanding = { id: string; name: string; color: string; points: number; today: number; week: number };
+
+/** The child's virtue team and how all four teams stand (Rafiki Games style). */
+function VirtueTeamCard({ standings, teamId, firstName }: { standings: VirtueStanding[]; teamId?: string; firstName: string }) {
+  const mine = standings.find((t) => t.id === teamId);
+  const max = Math.max(1, ...standings.map((t) => t.points));
+  return (
+    <div className="sheet !p-0 overflow-hidden">
+      {mine && (
+        <div className="p-4 text-white" style={{ background: mine.color }}>
+          <p className="text-sm font-semibold opacity-90">{firstName}'s virtue team</p>
+          <div className="mt-1 flex items-end justify-between gap-3">
+            <p className="display text-[2rem] leading-none">{mine.name}</p>
+            <p className="text-right">
+              <span className="display block text-[2rem] leading-none">{mine.points}</span>
+              <span className="text-xs font-semibold opacity-90">points · #{standings.findIndex((t) => t.id === mine.id) + 1} of {standings.length}</span>
+            </p>
+          </div>
+          <p className="mt-2 text-sm font-semibold opacity-95">Today +{mine.today} · This week +{mine.week}</p>
+        </div>
+      )}
+      <ul className="grid gap-2.5 p-4">
+        {standings.map((t) => (
+          <li key={t.id}>
+            <div className="flex justify-between text-[15px] font-semibold">
+              <span className={t.id === teamId ? "text-navy" : "text-slate"}>{t.name}{t.id === teamId ? " (your team)" : ""}</span>
+              <span className="text-navy">{t.points}</span>
+            </div>
+            <div className="mt-1 h-2.5 rounded-full bg-page"><div className="h-2.5 rounded-full" style={{ width: `${(t.points / max) * 100}%`, background: t.color }} /></div>
+          </li>
+        ))}
+      </ul>
+      <p className="px-4 pb-4 text-xs text-slate">Coaches give points to each team for showing the virtues at sessions.</p>
+    </div>
+  );
+}
+
+export function ChildDashboard({ child, preview = false, summary = false }: { child: Child; preview?: boolean; summary?: boolean }) {
   const qc = useQueryClient();
   const [mpesaPay, setMpesaPay] = useState<{ amount: number } | null>(null);
   const progress = useQuery({ queryKey: ["progress", child.id], queryFn: () => cached<any>(`/players/${child.id}/progress`) });
@@ -137,6 +174,51 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
 
   const mpesaEnabled = child.mpesa || overview.data?.payment.mpesaEnabled;
   const virtueSchool = hasVirtueTeams(overview.data?.player ?? child);
+  const standings = ((overview.data as (Overview & { virtueStandings?: VirtueStanding[] | null }) | undefined)?.virtueStandings) ?? null;
+  const teamCard = virtueSchool && standings && standings.length > 0 && (
+    <>
+      <SectionTitle>Virtue team points</SectionTitle>
+      <VirtueTeamCard standings={standings} teamId={overview.data?.player.team?.id} firstName={child.firstName} />
+    </>
+  );
+
+  if (summary) {
+    // Home: the short version. Alerts first, then today's session, team points, fees and news.
+    return (
+      <div className="rise">
+        {openInjuries.length > 0 && (
+          <Link to={`/child/${child.id}`} role="alert" className="slab slab-alert mb-4 block p-4">
+            <p className="font-bold text-navy">{child.firstName} has {openInjuries.length === 1 ? "an injury report" : `${openInjuries.length} injury reports`} to see</p>
+            <p className="mt-1 text-sm text-slate">Tap to read what happened and what the coach did.</p>
+          </Link>
+        )}
+        {openUnpaid.length > 0 && (
+          <Link to={`/child/${child.id}/fees`} role="alert" className="slab slab-caution mb-4 block p-4">
+            <p className="font-bold text-navy">Payment needed: {openUnpaid[0].title}</p>
+            <p className="mt-1 text-sm text-slate">Tap to pay with M-PESA.</p>
+          </Link>
+        )}
+        {next && <FixtureBoard s={next} title={child.intramuralName} footer={<Link to="/schedule" className="text-sm font-semibold text-white underline">Full schedule</Link>} />}
+        {teamCard}
+        {overview.data && (
+          <>
+            <SectionTitle>Fees</SectionTitle>
+            <PaymentCard o={overview.data} childName={child.firstName} preview={preview} onPaid={paid} />
+            {(overview.data.updates?.length ?? 0) > 0 && (
+              <>
+                <SectionTitle>Latest updates</SectionTitle>
+                <UpdatesCard o={overview.data} />
+              </>
+            )}
+          </>
+        )}
+        <Link to={`/child/${child.id}`} className="btn-primary mt-6 flex min-h-12 w-full justify-center">
+          See {child.firstName}'s full page: attendance, progress, coach notes
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="rise">
       <p className="mb-4 flex flex-wrap items-center gap-2 text-[15px] text-slate">
@@ -206,6 +288,7 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
         <>
           <SectionTitle>Program & team</SectionTitle>
           <Placement o={overview.data} />
+          {teamCard}
           <SectionTitle>Payment & registration</SectionTitle>
           <PaymentCard o={overview.data} childName={child.firstName} preview={preview} onPaid={paid} />
           {(overview.data.updates?.length ?? 0) > 0 && (
@@ -233,7 +316,7 @@ export function ChildDashboard({ child, preview = false }: { child: Child; previ
         ) : (
           <p className="py-6 text-center text-[15px] text-slate">
             {virtueSchool
-              ? `Coaches score ${Object.values(VIRTUE_LABELS).join(", ")} across the 4 Virtue Teams (Fortitude, Wisdom, Temperance, Justice) through the season. The chart appears after the first scores.`
+              ? `Coaches score ${child.firstName} on ${Object.values(VIRTUE_LABELS).join(", ")} through the season. The chart appears after the first scores.`
               : "Coaches track character, teamwork, and discipline through the season. The chart appears after the first scores."}
           </p>
         )}
