@@ -805,6 +805,65 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     expect((await api().post(`/api/intramurals/${daniels}/headmaster/messages`).set(auth(hm)).send({ body: "x" })).status).toBe(403);
   });
 
+  it("coaches add virtue points per team with the Rafiki Games amounts", async () => {
+    await api()
+      .put(`/api/creator/users/${coach.id}/assignments`)
+      .set(auth(admin))
+      .send({ assignments: [{ intramuralId: rafiki, intramuralRole: "coach", ageGroups: [], privileges: [] }] })
+      .expect(200);
+
+    const before = (await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(coach)).expect(200)).body;
+    const team = before.teams[0] as { id: string; points: number; today: number; week: number };
+
+    await api()
+      .post(`/api/intramurals/${rafiki}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: team.id, points: 100 })
+      .expect(201);
+    await api()
+      .post(`/api/intramurals/${rafiki}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: team.id, points: 200 })
+      .expect(201);
+    await api()
+      .post(`/api/intramurals/${rafiki}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: team.id, points: -50 })
+      .expect(201);
+
+    await api()
+      .post(`/api/intramurals/${rafiki}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: team.id, points: 75 })
+      .expect(400);
+    await api()
+      .post(`/api/intramurals/${rafiki}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: "not-a-team", points: 50 })
+      .expect(400);
+
+    const danielsRes = await api()
+      .post(`/api/intramurals/${daniels}/tally`)
+      .set(auth(coach))
+      .send({ kind: "virtue_points", team: team.id, points: 50 });
+    expect([400, 403]).toContain(danielsRes.status);
+
+    const after = (await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(coach)).expect(200)).body;
+    const afterTeam = after.teams.find((t: { id: string }) => t.id === team.id);
+    expect(afterTeam.points).toBe(team.points + 250);
+    expect(afterTeam.today).toBe(team.today + 250);
+    expect(afterTeam.week).toBe(team.week + 250);
+
+    expect(Array.isArray(after.virtueLog)).toBe(true);
+    const recent = after.virtueLog.slice(0, 3) as { points: number; recordedBy: string }[];
+    expect(recent.map((e) => e.points)).toEqual([-50, 200, 100]);
+    for (const entry of recent) {
+      expect(entry.recordedBy).toBe("John O'Brien-Smith");
+    }
+
+    expect((await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(parent))).status).toBe(403);
+  });
+
   it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
     expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
     expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);

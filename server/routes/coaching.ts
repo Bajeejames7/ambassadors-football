@@ -57,11 +57,30 @@ coachingRoutes.get("/intramurals/:id/tally", async (req, res) => {
   );
   const hasVirtueTeams = Boolean(intramural?.hasVirtueTeams);
   const since = isDate(String(req.query.since ?? "")) ? String(req.query.since) : `${today().slice(0, 4)}-01-01`;
-  const [standings, sportsmanship, matches, awards] = await Promise.all([
+  const now = today();
+  const monday = addDays(now, -((weekdayOf(now) + 6) % 7));
+  const [standings, periods, virtueLog, sportsmanship, matches, awards] = await Promise.all([
     hasVirtueTeams
       ? query(
           `SELECT team, sum(points) AS points FROM tally_events WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $2 GROUP BY team`,
           [id, since],
+        )
+      : Promise.resolve([]),
+    hasVirtueTeams
+      ? query<{ team: string; today: number; week: number }>(
+          `SELECT team,
+                  coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date = $2::date), 0)::int AS today,
+                  coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date >= $3::date), 0)::int AS week
+             FROM tally_events WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $3::date - 1 GROUP BY team`,
+          [id, now, monday],
+        )
+      : Promise.resolve([]),
+    hasVirtueTeams
+      ? query(
+          `SELECT t.id, t.team, t.points, t.note, t.created_at AS "createdAt", u.name AS "recordedBy"
+             FROM tally_events t LEFT JOIN users u ON u.id = t.recorded_by
+            WHERE t.intramural_id = $1 AND t.kind = 'virtue_points' ORDER BY t.created_at DESC, t.id DESC LIMIT 25`,
+          [id],
         )
       : Promise.resolve([]),
     query(
@@ -83,12 +102,18 @@ coachingRoutes.get("/intramurals/:id/tally", async (req, res) => {
       [id],
     ),
   ]);
-  const points = new Map(standings.map((s) => [s.team, s.points]));
+  const points = new Map(standings.map((s) => [s.team, Number(s.points)]));
+  const byPeriod = new Map(periods.map((p) => [p.team, p]));
   const teams = hasVirtueTeams
-    ? ((intramural?.teams ?? []) as { id: string; name: string; color: string }[]).map((t) => ({ ...t, points: points.get(t.id) ?? 0 }))
+    ? ((intramural?.teams ?? []) as { id: string; name: string; color: string }[]).map((t) => ({
+        ...t,
+        points: points.get(t.id) ?? 0,
+        today: Number(byPeriod.get(t.id)?.today ?? 0),
+        week: Number(byPeriod.get(t.id)?.week ?? 0),
+      }))
     : [];
   // Parents see results and awards, not the per-coach detail.
-  res.json({ hasVirtueTeams, teams, sportsmanship, matches: user.role === "parent" ? matches.map(({ recordedBy: _r, ...m }) => m) : matches, awards });
+  res.json({ hasVirtueTeams, teams, virtueLog, sportsmanship, matches: user.role === "parent" ? matches.map(({ recordedBy: _r, ...m }) => m) : matches, awards });
 });
 
 coachingRoutes.post("/intramurals/:id/tally", async (req, res) => {

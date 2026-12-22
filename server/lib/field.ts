@@ -181,6 +181,9 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
 
 // ---- tally ---------------------------------------------------------------------------------
 
+/** The Rafiki Games house-point buttons: -50 is a correction, the rest are awards. */
+export const VIRTUE_AMOUNTS = [-50, 50, 100, 200];
+
 export const tallyInput = z.object({
   intramuralId: z.number().int(),
   sessionId: z.number().int().nullable().optional(),
@@ -188,7 +191,7 @@ export const tallyInput = z.object({
   kind: z.enum(["match", "sportsmanship", "virtue_points"]),
   team: z.string().max(60).default(""),
   opponent: z.string().max(60).default(""),
-  points: z.number().int().min(-50).max(50).default(0),
+  points: z.number().int().min(-50).max(200).default(0),
   opponentPoints: z.number().int().min(0).max(50).default(0),
   category: z.string().max(40).default(""),
   note: z.string().max(500).default(""),
@@ -197,16 +200,21 @@ export const tallyInput = z.object({
 export async function addTally(me: Me, input: z.infer<typeof tallyInput>) {
   requireStaff(me);
   await requirePermission(me, "tally.write", input.intramuralId);
-  if (input.kind === "virtue_points") {
-    await requirePermission(me, "can_manage_virtues_or_events", input.intramuralId);
-    const im = await one<{ hasVirtueTeams: boolean }>(
-      `SELECT has_virtue_teams AS "hasVirtueTeams" FROM intramurals WHERE id = $1`,
+  if (input.kind === "virtue_points" || input.kind === "sportsmanship") {
+    // Any coach on the intramural adds virtue points per team, like the Rafiki Games house points.
+    const im = await one<{ hasVirtueTeams: boolean; teams: { id: string }[] }>(
+      `SELECT has_virtue_teams AS "hasVirtueTeams", teams FROM intramurals WHERE id = $1`,
       [input.intramuralId],
     );
-    if (!im?.hasVirtueTeams) {
+    if (input.kind === "virtue_points" && !im?.hasVirtueTeams) {
       throw new HttpError(400, "Virtue teams (Fortitude, Wisdom, Temperance, Justice) apply only to Rafiki Classical");
     }
+    if (im?.hasVirtueTeams && !(im.teams ?? []).some((t) => t.id === input.team)) throw new HttpError(400, "Choose one of the virtue teams");
+    if (input.kind === "virtue_points" && !VIRTUE_AMOUNTS.includes(input.points) && input.points !== 1) {
+      throw new HttpError(400, "Virtue points are given as -50, +50, +100 or +200");
+    }
   }
+  if (input.kind !== "virtue_points" && input.points > 50) throw new HttpError(400, "That score is too high");
   if (input.category && !canAccessAgeGroup(me, input.intramuralId, input.category)) {
     throw new HttpError(403, "You can only record tallies for your assigned age groups");
   }

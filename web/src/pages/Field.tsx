@@ -6,6 +6,7 @@ import { cached, dismissFailed, enqueue, flush, useOffline, type Op } from "../l
 import { useIntramural } from "../lib/queries";
 import { dateTime12, hasVirtueTeams, shortDate, titleCase } from "../lib/format";
 import { api } from "../lib/api";
+import { VirtuePointsBoard, type VirtueTeamScore } from "../components/VirtuePoints";
 import { Empty, ErrorNote, NameInput, Notice, PageTitle, PendingBadge, SectionTitle, Spinner, Tabs } from "../components/ui";
 
 type Status = "present" | "late" | "absent" | "excused";
@@ -315,6 +316,11 @@ function Equipment({ sessionId }: { sessionId: number }) {
 function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramural: { id: number; slug?: string; hasVirtueTeams?: boolean; teams: { id: string; name: string; color: string }[]; categories: string[] } }) {
   const virtueEnabled = hasVirtueTeams(intramural);
   const roll = useQuery({ queryKey: ["attendance", sessionId], queryFn: () => cached<{ entries: RosterRow[] }>(`/sessions/${sessionId}/attendance`) });
+  const tally = useQuery({
+    queryKey: ["tally", intramural.id],
+    queryFn: () => cached<{ teams: VirtueTeamScore[] }>(`/intramurals/${intramural.id}/tally`),
+    enabled: hasVirtueTeams(intramural),
+  });
   const [m, setM] = useState({
     team: virtueEnabled ? (intramural.teams[0]?.name ?? "") : "",
     opponent: virtueEnabled ? (intramural.teams[1]?.name ?? "") : "",
@@ -373,15 +379,10 @@ function MatchAndWelfare({ sessionId, intramural }: { sessionId: number; intramu
       {virtueEnabled && intramural.teams.length > 0 && (
         <>
           <SectionTitle>Virtue team points</SectionTitle>
-          <div className="grid grid-cols-2 gap-2">
+          <VirtuePointsBoard intramuralId={intramural.id} sessionId={sessionId} teams={tally.data?.teams ?? intramural.teams} />
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {intramural.teams.map((t) => (
-              <div key={t.id} className="sheet p-3">
-                <p className="flex items-center gap-2 font-bold text-navy"><span className="h-3 w-3 rounded-full" style={{ background: t.color }} aria-hidden />{t.name}</p>
-                <div className="mt-2 flex gap-1.5">
-                  <button className="btn-ghost min-h-11 flex-1 px-2 text-xs" onClick={() => point(t.id, "virtue_points")}>+1 point</button>
-                  <button className="btn-ghost min-h-11 flex-1 px-2 text-xs" onClick={() => point(t.id, "sportsmanship")}>+1 fair play</button>
-                </div>
-              </div>
+              <button key={t.id} className="btn-ghost min-h-10 px-3 text-xs" onClick={() => point(t.id, "sportsmanship")}>+1 fair play · {t.name}</button>
             ))}
           </div>
         </>

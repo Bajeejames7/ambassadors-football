@@ -18,6 +18,7 @@ import { StatusChip } from "./Parent";
 import { CoachPlayersTab, ReportsTab } from "./CoachPlayers";
 import { ageGroupFor } from "../lib/format";
 import { MessageBoard, type HeadmasterMessage } from "./Headmaster";
+import { VirtuePointsBoard } from "../components/VirtuePoints";
 
 const SECTION_LABEL: Record<string, string> = {
   summary: "Key numbers (players, sessions, attendance rate)",
@@ -565,20 +566,13 @@ function TallyTab({ i }: { i: Intramural }) {
   if (q.error) return <ErrorNote error={q.error} />;
   const t = q.data;
   const virtueEnabled = hasVirtueTeams(i);
-  const max = Math.max(1, ...(t.teams ?? []).map((x: any) => x.points));
   return (
     <>
       {virtueEnabled && t.teams.length > 0 && (
         <>
-          <h2 className="condensed mb-2 text-lg text-navy">Virtue team standings</h2>
-          <ul className="sheet grid gap-3">
-            {[...t.teams].sort((a: any, b: any) => b.points - a.points).map((team: any) => (
-              <li key={team.id}>
-                <div className="flex justify-between text-[15px] font-semibold"><span>{team.name}</span><span className="display text-xl">{team.points}</span></div>
-                <div className="mt-1 h-3 rounded-full bg-page"><div className="h-3 rounded-full" style={{ width: `${(team.points / max) * 100}%`, background: team.color }} /></div>
-              </li>
-            ))}
-          </ul>
+          <h2 className="condensed mb-1 text-lg text-navy">Virtue team points</h2>
+          <p className="mb-3 text-sm text-slate">Tap a button to give points to a team. Use −50 only to fix a mistake.</p>
+          <VirtuePointsBoard intramuralId={i.id} teams={t.teams} log={t.virtueLog} canAward={i.myPermissions.includes("tally.write")} />
         </>
       )}
       <SectionTitle>Match results</SectionTitle>
