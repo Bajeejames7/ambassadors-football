@@ -17,12 +17,92 @@ import { VirtueRadar } from "../components/VirtueRadar";
 import { StatusChip } from "./Parent";
 import { CoachPlayersTab, ReportsTab } from "./CoachPlayers";
 import { ageGroupFor } from "../lib/format";
+import { MessageBoard, type HeadmasterMessage } from "./Headmaster";
 
-type Tab = "sessions" | "players" | "updates" | "reports" | "mentorship" | "tally" | "payments" | "people" | "setup";
+const SECTION_LABEL: Record<string, string> = {
+  summary: "Key numbers (players, sessions, attendance rate)",
+  attendance: "Attendance by age group",
+  sessions: "Recent session attendance",
+  reports: "Coach post-session reports",
+  virtues: "Virtue team standings",
+  updates: "School updates & announcements",
+};
+
+/** Coordinators and Super Admins: message the headmaster; Super Admins also choose what the headmaster sees. */
+function HeadmasterTab({ i }: { i: Intramural }) {
+  const qc = useQueryClient();
+  const key = ["headmaster-channel", i.id];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      api<{ sections: string[]; allSections: string[]; canEditSections: boolean; headmasters: { id: number; name: string; positionTitle: string; status: string }[]; messages: HeadmasterMessage[] }>(
+        `/intramurals/${i.id}/headmaster`,
+      ),
+  });
+  const [saving, setSaving] = useState<string | null>(null);
+  if (q.isLoading) return <Spinner />;
+  if (q.error) return <ErrorNote error={q.error} onRetry={() => q.refetch()} />;
+  const d = q.data!;
+
+  const toggle = async (s: string) => {
+    const next = d.sections.includes(s) ? d.sections.filter((x) => x !== s) : [...d.sections, s];
+    setSaving(s);
+    try {
+      await api(`/intramurals/${i.id}/headmaster/sections`, { method: "PUT", body: { sections: next } });
+      await qc.invalidateQueries({ queryKey: key });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <div className="grid gap-1">
+      <div className="sheet text-sm">
+        {d.headmasters.length === 0 ? (
+          <p className="text-slate">
+            No headmaster account for {i.name} yet.{d.canEditSections ? " Add one in Creator Control → Staff, role Headmaster." : " Ask a Super Admin to add one."} Messages you send now will be waiting for them.
+          </p>
+        ) : (
+          <p className="text-slate">
+            Headmaster: <span className="font-semibold text-navy">{d.headmasters.map((h) => formatAuthor(h.name, h.positionTitle)).join(", ")}</span>
+          </p>
+        )}
+      </div>
+
+      <MessageBoard
+        messages={d.messages}
+        postTo={`/intramurals/${i.id}/headmaster/messages`}
+        refreshKey={key}
+        mine={(m) => !m.fromHeadmaster}
+        canDelete={d.canEditSections}
+        title="Updates with the headmaster"
+        hint="Send the headmaster an update. They get a notification, and anything they post shows here."
+      />
+
+      {d.canEditSections && (
+        <>
+          <SectionTitle>What the headmaster can see</SectionTitle>
+          <div className="sheet grid gap-2">
+            <p className="text-sm text-slate">Switch parts of {i.name}'s headmaster page on or off. Messages are always shown.</p>
+            {d.allSections.map((s) => (
+              <label key={s} className="flex items-center gap-3 text-[15px]">
+                <input type="checkbox" className="h-5 w-5 accent-brand" checked={d.sections.includes(s)} disabled={saving !== null} onChange={() => toggle(s)} />
+                <span className="text-ink">{SECTION_LABEL[s] ?? s}</span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type Tab = "sessions" | "players" | "updates" | "reports" | "mentorship" | "tally" | "payments" | "people" | "setup" | "headmaster";
 
 export function IntramuralHub() {
   const { id, tab } = useParams();
   const nav = useNavigate();
+  const { me } = useAuth();
   const q = useIntramural(Number(id));
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorNote error={q.error} onRetry={() => q.refetch()} />;
@@ -43,6 +123,7 @@ export function IntramuralHub() {
     ...(p.includes("payments.manage") ? [{ id: "payments" as Tab, label: "Payments" }] : []),
     ...(p.includes("roles.assign") || p.includes("parents.approve") || p.includes("privileges.grant") ? [{ id: "people" as Tab, label: "People" }] : []),
     ...(p.includes("schedules.edit") || p.includes("airtable.manage") ? [{ id: "setup" as Tab, label: "Setup" }] : []),
+    ...(me?.isSuperAdmin || me?.intramuralRoles?.[i.id] === "coordinator" ? [{ id: "headmaster" as Tab, label: "Headmaster" }] : []),
   ];
   const current = (tabs.find((t) => t.id === tab)?.id ?? "sessions") as Tab;
   return <HubBody i={i} tabs={tabs} current={current} onTab={(t) => nav(`/i/${i.id}/${t}`, { replace: true })} />;
@@ -90,6 +171,7 @@ function HubBody({ i, tabs, current, onTab }: { i: Intramural; tabs: { id: Tab; 
       {current === "payments" && <PaymentsTab i={i} />}
       {current === "people" && <PeopleTab i={i} />}
       {current === "setup" && <SetupTab i={i} />}
+      {current === "headmaster" && <HeadmasterTab i={i} />}
     </>
   );
 }

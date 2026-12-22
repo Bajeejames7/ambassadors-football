@@ -764,6 +764,47 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     expect((await api().get(`/api/players/${childId}/emergency`).set(auth(coach))).status).toBe(200);
   });
 
+  it("headmaster and coordinator exchange updates with notifications; super admin controls visibility", async () => {
+    const hm = await login("hm.rafiki@test.org", "Headmaster123!", "staff");
+    await api().put(`/api/creator/users/${coach.id}/assignments`).set(auth(admin)).send({
+      assignments: [{ intramuralId: rafiki, intramuralRole: "coordinator", ageGroups: [], privileges: [] }],
+    }).expect(200);
+    // Coach John coordinates Rafiki; otherCoach does not.
+    expect((await api().get(`/api/intramurals/${rafiki}/headmaster`).set(auth(otherCoach))).status).toBe(403);
+    const ch = (await api().get(`/api/intramurals/${rafiki}/headmaster`).set(auth(coach)).expect(200)).body;
+    expect(ch.headmasters.map((h: { name: string }) => h.name)).toContain("Dr. Grace Wanjiku");
+    expect(ch.canEditSections).toBe(false);
+
+    // Coordinator -> headmaster, with a notification.
+    await api().post(`/api/intramurals/${rafiki}/headmaster/messages`).set(auth(coach)).send({ title: "Term plan", body: "Sessions start Monday." }).expect(201);
+    const hmNotes = (await api().get("/api/notifications").set(auth(hm)).expect(200)).body;
+    const hmList = Array.isArray(hmNotes) ? hmNotes : hmNotes.notifications;
+    expect(hmList.some((n: { title: string }) => n.title === "Term plan")).toBe(true);
+
+    // Headmaster -> coordinator, with a notification; both see the thread.
+    await api().post("/api/headmaster/messages").set(auth(hm)).send({ body: "Thanks, the field is booked." }).expect(201);
+    const coachNotes = (await api().get("/api/notifications").set(auth(coach)).expect(200)).body;
+    const coachList = Array.isArray(coachNotes) ? coachNotes : coachNotes.notifications;
+    expect(coachList.some((n: { title: string; link: string }) => n.title.startsWith("Headmaster") && n.link === `/i/${rafiki}/headmaster`)).toBe(true);
+    const ov = (await api().get("/api/headmaster/overview").set(auth(hm)).expect(200)).body;
+    expect(ov.messages.map((m: { body: string }) => m.body)).toEqual(["Thanks, the field is booked.", "Sessions start Monday."]);
+
+    // Only a super admin edits what the headmaster sees.
+    expect((await api().put(`/api/intramurals/${rafiki}/headmaster/sections`).set(auth(coach)).send({ sections: [] })).status).toBe(403);
+    await api().put(`/api/intramurals/${rafiki}/headmaster/sections`).set(auth(creator)).send({ sections: ["sessions"] }).expect(200);
+    const hidden = (await api().get("/api/headmaster/overview").set(auth(hm)).expect(200)).body;
+    expect(hidden.sections).toEqual(["sessions"]);
+    expect(hidden.kpis).toBeNull();
+    expect(hidden.recentReports).toEqual([]);
+    expect(hidden.virtueStandings).toBeNull();
+    expect(hidden.messages).toHaveLength(2);
+    await api().put(`/api/intramurals/${rafiki}/headmaster/sections`).set(auth(creator))
+      .send({ sections: ["summary", "attendance", "sessions", "reports", "virtues", "updates"] }).expect(200);
+
+    // A headmaster cannot post into another school's channel.
+    expect((await api().post(`/api/intramurals/${daniels}/headmaster/messages`).set(auth(hm)).send({ body: "x" })).status).toBe(403);
+  });
+
   it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
     expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
     expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);

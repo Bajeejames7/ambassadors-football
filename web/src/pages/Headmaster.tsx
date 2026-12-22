@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Award, CalendarDays, ClipboardList, Eye, MapPin, Megaphone, Shield, Users } from "lucide-react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Award, CalendarDays, ClipboardList, Eye, LoaderCircle, MapPin, Megaphone, Send, Shield, Trash2, Users } from "lucide-react";
+import { api } from "../lib/api";
 import { cached } from "../lib/offline";
 import {
   dateRange,
@@ -13,7 +15,7 @@ import {
   WEEKDAYS,
 } from "../lib/format";
 import { cssPhoto, photoForSchool } from "../lib/photos";
-import { Crest, Empty, ErrorNote, SectionTitle, Spinner } from "../components/ui";
+import { Crest, Empty, ErrorNote, Notice, SectionTitle, Spinner } from "../components/ui";
 import type { IntramuralRequirements } from "../lib/queries";
 
 interface HeadmasterIntramural {
@@ -95,7 +97,19 @@ interface ProgramUpdate {
   createdAt: string;
 }
 
+export interface HeadmasterMessage {
+  id: number;
+  authorName: string;
+  authorTitle: string;
+  fromHeadmaster: boolean;
+  title: string;
+  body: string;
+  createdAt: string;
+}
+
 interface HeadmasterOverview {
+  sections?: string[];
+  messages?: HeadmasterMessage[];
   intramural: HeadmasterIntramural;
   kpis: {
     activePlayers: number;
@@ -122,7 +136,9 @@ export function HeadmasterHome() {
 
   const data = q.data;
   const school = data.intramural;
-  const kpis = data.kpis;
+  const kpis = data.kpis ?? { activePlayers: 0, sessionsHeld: 0, attendanceRate: null, upcomingSessions: 0 };
+  const sections = new Set(data.sections ?? ["summary", "attendance", "sessions", "reports", "virtues", "updates"]);
+  const show = (s: string) => sections.has(s);
   const ageGroups = data.attendanceByAgeGroup ?? [];
   const showVirtues = school.hasVirtueTeams === true && hasVirtueTeams(school) && Array.isArray(data.virtueStandings) && data.virtueStandings.length > 0;
   const virtueStandings = showVirtues ? [...data.virtueStandings!].sort((a, b) => b.points - a.points) : [];
@@ -170,7 +186,7 @@ export function HeadmasterHome() {
           <Crest i={{ logo: school.logo, shortCode: school.shortCode, color: school.color, name: school.name }} size={56} />
           <div className="min-w-0 flex-1">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold tracking-wide text-white ring-1 ring-white/25">
-              <Eye className="h-3.5 w-3.5" aria-hidden /> Headmaster Portal · Read-Only Oversight
+              <Eye className="h-3.5 w-3.5" aria-hidden /> Headmaster Portal
             </span>
             <h1 className="display mt-2.5 text-[2rem] leading-tight sm:text-[2.5rem]">{school.name}</h1>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-white/85">
@@ -219,6 +235,16 @@ export function HeadmasterHome() {
         )}
       </section>
 
+      <MessageBoard
+        messages={data.messages ?? []}
+        postTo="/headmaster/messages"
+        refreshKey={["headmaster-overview"]}
+        mine={(m) => m.fromHeadmaster}
+        title="Messages with the coordinator"
+        hint="Post an update for the intramural coordinator. They get a notification, and their updates to you show here."
+      />
+
+      {show("summary") && (<>
       {/* KPI stat strip */}
       <section aria-label="Key indicators" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="sheet !p-4">
@@ -241,6 +267,8 @@ export function HeadmasterHome() {
         </div>
       </section>
 
+      {show("attendance") && (<>
+      </>)}
       {/* Attendance breakdown by age group */}
       <SectionTitle>Attendance by age group</SectionTitle>
       {ageGroups.length === 0 ? (
@@ -316,6 +344,7 @@ export function HeadmasterHome() {
         </div>
       )}
 
+      </>)}
       {/* Virtue Team Standings — STRICTLY Rafiki Classical only */}
       {showVirtues && (
         <>
@@ -353,6 +382,7 @@ export function HeadmasterHome() {
         </>
       )}
 
+      {show("sessions") && (<>
       {/* Recent session attendance summaries */}
       <SectionTitle>Recent session attendance</SectionTitle>
       {recentSessions.length === 0 ? (
@@ -387,6 +417,8 @@ export function HeadmasterHome() {
         </ul>
       )}
 
+      {show("reports") && (<>
+      </>)}
       {/* Coach post-session reports */}
       <SectionTitle>Recent coach reports</SectionTitle>
       {recentReports.length === 0 ? (
@@ -425,6 +457,8 @@ export function HeadmasterHome() {
         </ul>
       )}
 
+      {show("updates") && (<>
+      </>)}
       {/* School program updates & announcements */}
       <SectionTitle>School updates & announcements</SectionTitle>
       {updates.length === 0 ? (
@@ -450,6 +484,93 @@ export function HeadmasterHome() {
           ))}
         </ul>
       )}
+      </>)}
     </div>
+  );
+}
+
+
+/**
+ * Two-way thread between a school's headmaster and its intramural coordinators.
+ * Used on the headmaster's home and in the school page's Headmaster tab.
+ */
+export function MessageBoard({
+  messages, postTo, refreshKey, mine, title, hint, canDelete,
+}: {
+  messages: HeadmasterMessage[];
+  postTo: string;
+  refreshKey: unknown[];
+  mine: (m: HeadmasterMessage) => boolean;
+  title: string;
+  hint: string;
+  canDelete?: boolean;
+}) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ title: "", body: "" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api(postTo, { method: "POST", body: f });
+      setF({ title: "", body: "" });
+      setMsg({ tone: "good", text: "Sent. They have been notified." });
+      await qc.invalidateQueries({ queryKey: refreshKey });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: number) => {
+    if (!confirm("Delete this message?")) return;
+    await api(`/headmaster-messages/${id}`, { method: "DELETE" });
+    await qc.invalidateQueries({ queryKey: refreshKey });
+  };
+
+  return (
+    <>
+      <SectionTitle>{title}</SectionTitle>
+      <form onSubmit={send} className="sheet grid gap-2">
+        <p className="text-sm text-slate">{hint}</p>
+        <input className="field" placeholder="Subject (optional)" maxLength={120} value={f.title} onChange={(e) => setF((x) => ({ ...x, title: e.target.value }))} />
+        <textarea className="field min-h-24" placeholder="Write your update…" maxLength={4000} required value={f.body} onChange={(e) => setF((x) => ({ ...x, body: e.target.value }))} />
+        <button className="btn-primary justify-self-start" disabled={busy || !f.body.trim()}>
+          {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send update
+        </button>
+        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      </form>
+      {messages.length > 0 && (
+        <ul className="mt-3 grid gap-2">
+          {messages.map((m) => {
+            const own = mine(m);
+            return (
+              <li key={m.id} className={`sheet !py-3 ${own ? "border-l-4 border-l-brand" : "border-l-4 border-l-good"}`}>
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate">
+                      <span className={own ? "text-brand" : "text-good"}>{m.fromHeadmaster ? "Headmaster" : "Coordinator"}</span>
+                      {" · "}
+                      <span className="text-navy">{formatAuthor(m.authorName, m.authorTitle) || "—"}</span> · {dateTime12(m.createdAt)}
+                    </p>
+                    {m.title && <p className="mt-1 font-bold text-navy">{m.title}</p>}
+                    <p className="mt-1 whitespace-pre-line text-[15px] text-ink">{m.body}</p>
+                  </div>
+                  {(own || canDelete) && (
+                    <button type="button" className="text-slate hover:text-bad" aria-label="Delete message" onClick={() => remove(m.id)}>
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }

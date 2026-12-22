@@ -113,9 +113,6 @@ creatorRoutes.post("/creator/users", async (req, res) => {
       [input.headmasterIntramuralId],
     );
     if (!school) throw new HttpError(400, "Selected school does not exist");
-    if (school.slug === "icc-imara") {
-      throw new HttpError(400, `${school.name} is a youth club and does not have a headmaster account`);
-    }
     headmasterIntramuralId = school.id;
   }
   const phone = input.phone ? normalizePhone(input.phone, country.prefix) : null;
@@ -203,9 +200,6 @@ creatorRoutes.patch("/creator/users/:id", async (req, res) => {
       [candidate],
     );
     if (!school) throw new HttpError(400, "Selected school does not exist");
-    if (school.slug === "icc-imara") {
-      throw new HttpError(400, `${school.name} is a youth club and does not have a headmaster account`);
-    }
     nextHeadmasterIntramuralId = school.id;
   }
   const roleOrSchoolChanged =

@@ -615,6 +615,28 @@ const migrations: { id: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: "007_headmaster_channel",
+    sql: `
+      -- Which parts of the school page a headmaster may see (a Super Admin edits this per school).
+      ALTER TABLE intramurals ADD COLUMN IF NOT EXISTS headmaster_sections text[] NOT NULL
+        DEFAULT ARRAY['summary','attendance','sessions','reports','virtues','updates']::text[];
+
+      -- Two-way messages between a school's headmaster and its intramural coordinators.
+      CREATE TABLE IF NOT EXISTS headmaster_messages (
+        id serial PRIMARY KEY,
+        intramural_id integer NOT NULL REFERENCES intramurals(id) ON DELETE CASCADE,
+        author_id integer REFERENCES users(id) ON DELETE SET NULL,
+        author_name text NOT NULL DEFAULT '',
+        author_title text NOT NULL DEFAULT '',
+        from_headmaster boolean NOT NULL,
+        title text NOT NULL DEFAULT '',
+        body text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS headmaster_messages_school ON headmaster_messages (intramural_id, created_at DESC);
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {
