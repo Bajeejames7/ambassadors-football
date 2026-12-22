@@ -502,7 +502,8 @@ creatorRoutes.get("/creator/parents", async (_req, res) => {
               u.must_change_password AS "mustChangePassword",
               coalesce((SELECT array_agg(intramural_id ORDER BY intramural_id) FROM user_intramurals WHERE user_id = u.id), '{}') AS intramurals,
               coalesce((SELECT json_agg(json_build_object('playerId', p.id, 'name', p.first_name || ' ' || p.last_name,
-                         'category', p.category, 'intramuralId', i.id, 'intramuralName', i.name, 'verified', pc.verified_at IS NOT NULL) ORDER BY p.first_name)
+                         'category', p.category, 'intramuralId', i.id, 'intramuralName', i.name, 'verified', pc.verified_at IS NOT NULL,
+                         'team', p.team, 'requestedTeam', p.requested_team, 'hasVirtueTeams', i.has_virtue_teams, 'teams', i.teams) ORDER BY p.first_name)
                 FROM parent_children pc JOIN players p ON p.id = pc.player_id JOIN intramurals i ON i.id = p.intramural_id
                WHERE pc.parent_id = u.id), '[]') AS children
          FROM users u WHERE u.role = 'parent' ORDER BY u.status = 'pending' DESC, u.name`,

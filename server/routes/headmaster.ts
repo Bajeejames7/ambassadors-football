@@ -222,8 +222,10 @@ headmasterRoutes.get("/headmaster/overview", async (req, res) => {
       [intramuralId],
     ),
     hasVirtueTeams
-      ? query<{ team: string; points: number }>(
-          `SELECT team, coalesce(sum(points), 0)::int AS points
+      ? query<{ team: string; points: number; today: number; week: number }>(
+          `SELECT team, coalesce(sum(points), 0)::int AS points,
+                  coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date = (now() AT TIME ZONE 'Africa/Nairobi')::date), 0)::int AS today,
+                  coalesce(sum(points) FILTER (WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date >= date_trunc('week', now() AT TIME ZONE 'Africa/Nairobi')::date), 0)::int AS week
              FROM tally_events
             WHERE intramural_id = $1 AND kind = 'virtue_points' AND created_at >= $2::date
             GROUP BY team`,
@@ -255,11 +257,11 @@ headmasterRoutes.get("/headmaster/overview", async (req, res) => {
     ),
   ]);
 
-  let virtueStandings: { id: string; name: string; color: string; points: number }[] | null = null;
+  let virtueStandings: { id: string; name: string; color: string; points: number; today: number; week: number }[] | null = null;
   if (hasVirtueTeams) {
-    const pts = new Map(virtuePoints.map((v) => [v.team, Number(v.points)]));
+    const pts = new Map(virtuePoints.map((v) => [v.team, v]));
     virtueStandings = teams
-      .map((t) => ({ ...t, points: pts.get(t.id) ?? 0 }))
+      .map((t) => ({ ...t, points: Number(pts.get(t.id)?.points ?? 0), today: Number(pts.get(t.id)?.today ?? 0), week: Number(pts.get(t.id)?.week ?? 0) }))
       .sort((a, b) => b.points - a.points);
   }
 

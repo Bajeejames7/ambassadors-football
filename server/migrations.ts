@@ -652,6 +652,14 @@ const migrations: { id: string; sql: string }[] = [
       ALTER TABLE players ADD COLUMN IF NOT EXISTS requested_team_at timestamptz;
     `,
   },
+  {
+    id: "010_child_virtue_points",
+    sql: `
+      -- Virtue points a coach gives for one child's behaviour or performance (they count for the child's team).
+      ALTER TABLE tally_events ADD COLUMN IF NOT EXISTS player_id integer REFERENCES players(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS tally_events_player ON tally_events (player_id) WHERE player_id IS NOT NULL;
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {

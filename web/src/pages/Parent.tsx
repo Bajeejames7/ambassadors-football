@@ -102,7 +102,9 @@ export function ChildRoute() {
 type VirtueStanding = { id: string; name: string; color: string; points: number; today: number; week: number };
 
 /** The child's virtue team and how all four teams stand (Rafiki Games style). */
-function VirtueTeamCard({ standings, teamId, firstName }: { standings: VirtueStanding[]; teamId?: string; firstName: string }) {
+type ChildVirtue = { points: number; recent: { id: number; points: number; note: string; createdAt: string; coach: string | null }[] };
+
+function VirtueTeamCard({ standings, teamId, firstName, mine: childPts }: { standings: VirtueStanding[]; teamId?: string; firstName: string; mine?: ChildVirtue | null }) {
   const mine = standings.find((t) => t.id === teamId);
   const max = Math.max(1, ...standings.map((t) => t.points));
   // Dark text on light team colours (e.g. Wisdom's yellow), white on dark ones.
@@ -137,7 +139,28 @@ function VirtueTeamCard({ standings, teamId, firstName }: { standings: VirtueSta
           </li>
         ))}
       </ul>
-      <p className="px-4 pb-4 text-xs text-slate">Coaches give points to each team for showing the virtues at sessions.</p>
+      {childPts && (
+        <div className="border-t border-line px-4 py-3">
+          <p className="text-[15px] font-bold text-navy">{firstName} has earned {childPts.points} points for the team this year</p>
+          {childPts.recent.length > 0 ? (
+            <ul className="mt-2 grid gap-1.5 text-sm">
+              {childPts.recent.map((r) => (
+                <li key={r.id} className="flex items-baseline justify-between gap-2">
+                  <span>
+                    <span className={`font-bold ${r.points < 0 ? "text-bad" : "text-good"}`}>{r.points > 0 ? "+" : ""}{r.points}</span>{" "}
+                    <span className="text-ink">{r.note || "Virtue points"}</span>
+                    {r.coach && <span className="text-slate"> · {r.coach}</span>}
+                  </span>
+                  <span className="shrink-0 text-xs text-slate">{shortDate(r.createdAt.slice(0, 10))}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-sm text-slate">Coaches award points at sessions for good behaviour and performance.</p>
+          )}
+        </div>
+      )}
+      <p className="px-4 pb-4 pt-2 text-xs text-slate">Coaches give points at sessions for how each child behaves and performs. They add up for the child's team.</p>
     </div>
   );
 }
@@ -247,7 +270,10 @@ export function ChildDashboard({ child, preview = false, summary = false }: { ch
       <SectionTitle>Virtue team</SectionTitle>
       <TeamChooser key={`${overview.data?.player.team?.id ?? ""}-${requestedTeam ?? ""}`} child={child} teams={standings}
         current={overview.data?.player.team?.id} requested={requestedTeam} preview={preview} />
-      {overview.data?.player.team && <VirtueTeamCard standings={standings} teamId={overview.data.player.team.id} firstName={child.firstName} />}
+      {overview.data?.player.team && (
+        <VirtueTeamCard standings={standings} teamId={overview.data.player.team.id} firstName={child.firstName}
+          mine={(overview.data as Overview & { childVirtue?: ChildVirtue | null }).childVirtue} />
+      )}
     </>
   );
 

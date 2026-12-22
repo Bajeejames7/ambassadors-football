@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { CloudOff, Minus, Plus, RefreshCw, Search, Trash2, UserPlus } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Award, CloudOff, Minus, Plus, RefreshCw, Search, Trash2, UserPlus, X } from "lucide-react";
 import { cached, dismissFailed, enqueue, flush, useOffline, type Op } from "../lib/offline";
 import { useIntramural } from "../lib/queries";
 import { dateTime12, hasVirtueTeams, shortDate, titleCase } from "../lib/format";
@@ -63,13 +63,38 @@ function usePendingAttendance(sessionId: number) {
   }, [pending, sessionId]);
 }
 
-function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sessionId: number; intramuralId: number; canTake: boolean; teams: { id: string; name: string }[]; showTeams: boolean }) {
+const AWARD_KINDS = ["Behaviour", "Performance"] as const;
+const AWARD_VIRTUES = ["Respect", "Teamwork", "Discipline", "Wisdom", "Justice", "Fortitude", "Temperance"] as const;
+const AWARD_AMOUNTS = [10, 20, 50] as const;
+
+function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sessionId: number; intramuralId: number; canTake: boolean; teams: { id: string; name: string; color?: string }[]; showTeams: boolean }) {
+  const qc = useQueryClient();
   const teamName = (id: string) => (showTeams ? teams.find((t) => t.id === id)?.name ?? id : "");
   const roll = useQuery({ queryKey: ["attendance", sessionId], queryFn: () => cached<{ canTake: boolean; entries: RosterRow[] }>(`/sessions/${sessionId}/attendance`) });
   const pending = usePendingAttendance(sessionId);
   const { pending: queue } = useOffline();
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
+  const [awardTarget, setAwardTarget] = useState<RosterRow | null>(null);
+  const [awardKind, setAwardKind] = useState<(typeof AWARD_KINDS)[number]>("Behaviour");
+  const [awardVirtue, setAwardVirtue] = useState<string>("");
+  const [awarding, setAwarding] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!awardTarget) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && !awarding) setAwardTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [awardTarget, awarding]);
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
+
   if (roll.isLoading) return <Spinner label="Loading the roster…" />;
   if (roll.error) return <ErrorNote error={roll.error} onRetry={() => roll.refetch()} />;
   const entries = roll.data!.entries;
@@ -90,6 +115,39 @@ function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sess
     const at = new Date().toISOString();
     void enqueue("attendance", { sessionId, entries: rest.map((e) => ({ playerId: e.playerId, status: "absent", recordedAt: at })) }, `${rest.length} marked absent`);
   };
+  const openAward = (e: RosterRow) => {
+    setAwardTarget(e);
+    setAwardKind("Behaviour");
+    setAwardVirtue("");
+  };
+  const giveAward = async (points: -10 | 10 | 20 | 50) => {
+    if (!awardTarget || awarding) return;
+    const target = awardTarget;
+    const tName = teams.find((t) => t.id === target.team)?.name ?? target.team;
+    const note = awardVirtue ? `${awardKind}: ${awardVirtue}` : awardKind;
+    const summary = `${points > 0 ? `+${points}` : points} ${points > 0 ? "to" : "from"} ${tName} for ${target.firstName}`;
+    const label = `${summary} (${note})`;
+    setAwarding(true);
+    try {
+      await enqueue(
+        "tally",
+        { intramuralId, sessionId, kind: "virtue_points", playerId: target.playerId, points, note },
+        label,
+      );
+      setAwardTarget(null);
+      setToast(summary);
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(""), 4000);
+      await flush().catch(() => {});
+      await qc.invalidateQueries({ queryKey: ["tally", intramuralId] });
+    } finally {
+      setAwarding(false);
+    }
+  };
+
+  const targetTeam = awardTarget ? teams.find((t) => t.id === awardTarget.team) : undefined;
+  const targetTeamName = targetTeam?.name ?? awardTarget?.team ?? "";
+  const targetTeamColor = targetTeam?.color || "var(--color-navy)";
 
   return (
     <>
@@ -109,6 +167,7 @@ function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sess
             ))}
           </div>
         )}
+        {toast && <Notice tone="good">{toast}</Notice>}
       </div>
       {!canTake && <p className="mb-3 rounded-xl bg-white p-3 text-sm text-slate ring-1 ring-line">You can view the roll call. Ask your coordinator for the attendance privilege to mark players.</p>}
       {roll.data!.__offline && <p className="mb-3 text-sm font-semibold text-warn">Roster saved {dateTime12(new Date(roll.data!.__offline as unknown as number).toISOString())}.</p>}
@@ -140,6 +199,20 @@ function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sess
                     <p className="text-sm text-slate">{[e.category, teamName(e.team)].filter(Boolean).join(" · ") || "—"}</p>
                   </div>
                   {isPending && <PendingBadge />}
+                  {showTeams && (
+                    e.team ? (
+                      <button
+                        type="button"
+                        onClick={() => openAward(e)}
+                        className="btn-ghost min-h-11 shrink-0 !gap-1.5 !px-3 !text-xs"
+                        aria-label={`Award virtue points to ${e.firstName} ${e.lastName}`}
+                      >
+                        <Award className="h-4 w-4 text-warn" aria-hidden /> Award
+                      </button>
+                    ) : (
+                      <span className="chip shrink-0 bg-warn/15 text-warn">No team yet</span>
+                    )
+                  )}
                 </div>
                 {canTake && (
                   <div className="mt-2 flex flex-wrap gap-1.5 pl-[3.75rem]">
@@ -157,6 +230,98 @@ function RollCall({ sessionId, intramuralId, canTake, teams, showTeams }: { sess
       )}
       {canTake && entries.some((e) => !statusOf(e)) && (
         <button className="btn-ghost mt-4 w-full" onClick={markRest}>Mark everyone not checked in as absent</button>
+      )}
+      {awardTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="award-sheet-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-navy/50 sm:items-center sm:p-4"
+          onClick={(ev) => { if (ev.target === ev.currentTarget && !awarding) setAwardTarget(null); }}
+        >
+          <div className="sheet max-h-[90dvh] w-full overflow-y-auto !rounded-b-none !rounded-t-[26px] !pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:max-w-md sm:!rounded-[26px] sm:!pb-5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 id="award-sheet-title" className="condensed truncate text-xl text-navy">
+                  Award {awardTarget.firstName}
+                </h2>
+                <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-slate">
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: targetTeamColor }} aria-hidden />
+                  <span className="truncate">{targetTeamName}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={awarding}
+                onClick={() => setAwardTarget(null)}
+                aria-label="Close"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate hover:bg-page"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <p className="label">Reason</p>
+              <div className="flex flex-wrap gap-1.5">
+                {AWARD_KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setAwardKind(k)}
+                    aria-pressed={awardKind === k}
+                    className={`chip min-h-11 !rounded-full !px-3.5 !text-sm ring-1 transition ${
+                      awardKind === k ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line hover:bg-page"
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="label">Virtue <span className="font-normal text-slate/80">(optional)</span></p>
+              <div className="flex flex-wrap gap-1.5">
+                {AWARD_VIRTUES.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setAwardVirtue((prev) => (prev === v ? "" : v))}
+                    aria-pressed={awardVirtue === v}
+                    className={`chip min-h-11 !rounded-full !px-3.5 ring-1 transition ${
+                      awardVirtue === v ? "bg-navy text-white ring-navy" : "bg-white text-slate ring-line hover:bg-page"
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-3 gap-2">
+              {AWARD_AMOUNTS.map((pts) => (
+                <button
+                  key={pts}
+                  type="button"
+                  disabled={awarding}
+                  onClick={() => void giveAward(pts)}
+                  className="btn-primary min-h-12 text-base"
+                >
+                  +{pts}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={awarding}
+              onClick={() => void giveAward(-10)}
+              className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-bad/10 px-4 text-sm font-bold text-bad ring-1 ring-bad/30 transition hover:bg-bad/15 active:scale-[0.98] disabled:opacity-50"
+            >
+              -10 · Take away
+            </button>
+          </div>
+        </div>
       )}
     </>
   );

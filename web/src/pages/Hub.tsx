@@ -470,7 +470,7 @@ function AddPlayer({ i, onClose, onSaved }: { i: Intramural; onClose: () => void
           </div>
           <div><label className="label" htmlFor="pc">Age group</label><select id="pc" className="field" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}><option value="">From birth year</option>{i.categories.map((c) => <option key={c}>{c}</option>)}</select></div>
         </div>
-        {hasVirtueTeams(i) && i.teams.length > 0 && <div><label className="label" htmlFor="pt">Virtue team</label><select id="pt" className="field" value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}><option value="">None</option>{i.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
+        {hasVirtueTeams(i) && i.teams.length > 0 && <div><label className="label" htmlFor="pt">Virtue team (every Rafiki child has one)</label><select id="pt" className="field" required value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}><option value="">Choose a team</option>{i.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>}
         {me?.isSuperAdmin && (parents.data ?? []).length > 0 && (
           <div>
             <label className="label" htmlFor="pparent">Link registered parent account (optional)</label>

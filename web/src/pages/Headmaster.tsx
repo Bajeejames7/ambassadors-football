@@ -55,6 +55,8 @@ interface VirtueStanding {
   color: string;
   points: number;
   sportsmanship?: number;
+  today?: number;
+  week?: number;
 }
 
 interface RecentSession {
@@ -372,6 +374,7 @@ export function HeadmasterHome() {
                       style={{ width: `${(team.points / maxVirtuePoints) * 100}%`, backgroundColor: team.color }}
                     />
                   </div>
+                  <p className="mt-1 text-xs text-slate">Today +{team.today ?? 0} · This week +{team.week ?? 0}</p>
                   {team.sportsmanship != null && team.sportsmanship > 0 && (
                     <p className="mt-1 text-xs text-slate">Includes {team.sportsmanship} sportsmanship pts</p>
                   )}

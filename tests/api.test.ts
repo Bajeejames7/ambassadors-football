@@ -918,6 +918,27 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     expect((await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body.player.team.id).toBe("fortitude");
   });
 
+  it("coaches award a child's points to their virtue team; parents and headmasters see them", async () => {
+    await query(`UPDATE players SET team = 'wisdom' WHERE id = $1`, [childId]);
+    await query(`UPDATE players SET team = '' WHERE id = $1`, [otherChildId]);
+    const before = (await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(coach)).expect(200)).body;
+    const w0 = before.teams.find((t: { id: string }) => t.id === "wisdom").points;
+    await api().post(`/api/intramurals/${rafiki}/tally`).set(auth(coach))
+      .send({ kind: "virtue_points", playerId: childId, points: 20, note: "Behaviour: Respect", sessionId }).expect(201);
+    // No team yet: refused. Other school: refused.
+    expect((await api().post(`/api/intramurals/${rafiki}/tally`).set(auth(coach)).send({ kind: "virtue_points", playerId: otherChildId, points: 10 })).status).toBe(400);
+    const after = (await api().get(`/api/intramurals/${rafiki}/tally`).set(auth(coach)).expect(200)).body;
+    expect(after.teams.find((t: { id: string }) => t.id === "wisdom").points).toBe(w0 + 20);
+    const ov = (await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body;
+    expect(ov.childVirtue.points).toBeGreaterThanOrEqual(20);
+    expect(ov.childVirtue.recent[0].note).toBe("Behaviour: Respect");
+    const hm = await login("hm.rafiki@test.org", "Headmaster123!", "staff");
+    const hov = (await api().get("/api/headmaster/overview").set(auth(hm)).expect(200)).body;
+    const wis = hov.virtueStandings.find((t: { id: string }) => t.id === "wisdom");
+    expect(wis.today).toBeGreaterThanOrEqual(20);
+    expect(wis.week).toBeGreaterThanOrEqual(20);
+  });
+
   it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
     expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
     expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);

@@ -340,6 +340,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   const team = hasVirtueTeams ? teams.find((t) => t.id === player.team || t.name === player.team) ?? null : null;
   // Virtue team standings this year, with today and this week, for the parent's view.
   let virtueStandings: { id: string; name: string; color: string; points: number; today: number; week: number }[] | null = null;
+  let childVirtue: { points: number; recent: unknown[] } | null = null;
   if (hasVirtueTeams) {
     const now = today();
     const monday = addDays(now, -((weekdayOf(now) + 6) % 7));
@@ -351,6 +352,20 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
       [p.intramuralId, now, monday, `${now.slice(0, 4)}-01-01`],
     );
     const by = new Map(rows.map((r) => [r.team, r]));
+    const [mineTotal, mineRecent] = await Promise.all([
+      one<{ points: number }>(
+        `SELECT coalesce(sum(points), 0)::int AS points FROM tally_events
+          WHERE player_id = $1 AND kind = 'virtue_points' AND created_at >= $2::date`,
+        [p.id, `${now.slice(0, 4)}-01-01`],
+      ),
+      query(
+        `SELECT t.id, t.points, t.team, t.note, t.created_at AS "createdAt", u.name AS coach
+           FROM tally_events t LEFT JOIN users u ON u.id = t.recorded_by
+          WHERE t.player_id = $1 AND t.kind = 'virtue_points' ORDER BY t.created_at DESC, t.id DESC LIMIT 10`,
+        [p.id],
+      ),
+    ]);
+    childVirtue = { points: Number(mineTotal?.points ?? 0), recent: mineRecent };
     virtueStandings = teams
       .map((t) => ({ ...t, points: Number(by.get(t.id)?.points ?? 0), today: Number(by.get(t.id)?.today ?? 0), week: Number(by.get(t.id)?.week ?? 0) }))
       .sort((a, b) => b.points - a.points);
@@ -368,6 +383,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   res.json({
     player: { ...rest, hasVirtueTeams, team },
     virtueStandings,
+    childVirtue,
     coaches: coaches.map((c) => c.name),
     coachDetails: coaches.map((c) => ({
       name: c.name,

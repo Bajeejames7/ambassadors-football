@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Eye, Globe2, KeyRound, Pencil, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
@@ -74,6 +74,25 @@ interface StaffUserRow {
   assignments: any[];
 }
 
+interface VirtueTeamOption {
+  id: string;
+  name: string;
+  color: string;
+}
+
+interface ParentChildRow {
+  playerId: number;
+  name: string;
+  category: string;
+  intramuralId: number;
+  intramuralName: string;
+  verified: boolean;
+  team: string;
+  requestedTeam: string;
+  hasVirtueTeams: boolean;
+  teams: VirtueTeamOption[] | null;
+}
+
 interface ParentUserRow {
   id: number;
   name: string;
@@ -82,7 +101,7 @@ interface ParentUserRow {
   phone?: string | null;
   status: string;
   intramurals?: number[];
-  children: any[];
+  children: ParentChildRow[];
 }
 
 function Staff() {
@@ -616,7 +635,8 @@ function Parents() {
   };
   if (parents.isLoading) return <Spinner />;
   if (parents.error) return <ErrorNote error={parents.error} />;
-  const list = parents.data!.filter((p) => `${p.name} ${p.email} ${p.phone ?? ""} ${p.children.map((c: any) => c.name).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const list = parents.data!.filter((p) => `${p.name} ${p.email} ${p.phone ?? ""} ${p.children.map((c) => c.name).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const openParent = open ? (parents.data?.find((p) => p.id === open.id) ?? open) : null;
   return (
     <>
       <div className="sheet mb-4">
@@ -636,38 +656,130 @@ function Parents() {
       </div>
       {list.length === 0 ? <Empty>No parents yet. Add one above to provision their account and link their children.</Empty> : (
         <ul className="grid gap-2">
-          {list.map((p) => (
-            <li key={p.id} className="sheet">
-              <div className="flex items-start gap-3">
-                <button className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => canManage && setOpen(p)}>
-                  <Avatar name={p.name} src={p.avatarUrl} size={36} className="mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-navy">{p.name} {p.status !== "active" && <span className={`chip ml-1 ${p.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{p.status}</span>}</p>
-                    <p className="truncate text-sm text-slate">{p.phone ?? "No phone"} · {p.email}</p>
-                    <p className="mt-1 text-sm">
-                      {p.children.length ? p.children.map((c: any) => `${c.name} (${c.category || "?"}, ${c.intramuralName})${c.verified ? "" : " · to confirm"}`).join("; ") : <span className="text-slate">No children linked</span>}
-                    </p>
+          {list.map((p) => {
+            const virtueChildren = p.children.filter((c) => c.hasVirtueTeams === true);
+            return (
+              <li key={p.id} className="sheet">
+                <div className="flex items-start gap-3">
+                  <button className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => canManage && setOpen(p)}>
+                    <Avatar name={p.name} src={p.avatarUrl} size={36} className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-navy">{p.name} {p.status !== "active" && <span className={`chip ml-1 ${p.status === "pending" ? "bg-warn/15 text-warn" : "bg-bad/10 text-bad"}`}>{p.status}</span>}</p>
+                      <p className="truncate text-sm text-slate">{p.phone ?? "No phone"} · {p.email}</p>
+                      <p className="mt-1 text-sm">
+                        {p.children.length ? p.children.map((c) => `${c.name} (${c.category || "?"}, ${c.intramuralName})${c.verified ? "" : " · to confirm"}`).join("; ") : <span className="text-slate">No children linked</span>}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+                {virtueChildren.length > 0 && (
+                  <div className="mt-2.5 grid gap-1.5 border-t border-line/70 pt-2.5">
+                    {virtueChildren.map((c) => (
+                      <ChildVirtueTeamRow key={c.playerId} child={c} disabled={!canManage} />
+                    ))}
                   </div>
-                </button>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {canManage && (
-                  <button onClick={() => setOpen(p)} className="btn-ghost min-h-11 px-3" aria-label={`Edit ${p.name}`}><Pencil className="h-4 w-4" /> Edit, link children, password</button>
                 )}
-                {canPreview && (
-                  <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-11 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
-                )}
-                {canManage && (
-                  <button onClick={() => removeParent(p)} className="btn-ghost min-h-11 px-3 text-bad" aria-label={`Remove ${p.name}`}><Trash2 className="h-4 w-4" /> Remove</button>
-                )}
-              </div>
-            </li>
-          ))}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {canManage && (
+                    <button onClick={() => setOpen(p)} className="btn-ghost min-h-11 px-3" aria-label={`Edit ${p.name}`}><Pencil className="h-4 w-4" /> Edit, link children, password</button>
+                  )}
+                  {canPreview && (
+                    <button onClick={() => viewAs(p.id)} className="btn-ghost min-h-11 px-3" aria-label={`View as ${p.name}`}><Eye className="h-4 w-4" /> View as parent</button>
+                  )}
+                  {canManage && (
+                    <button onClick={() => removeParent(p)} className="btn-ghost min-h-11 px-3 text-bad" aria-label={`Remove ${p.name}`}><Trash2 className="h-4 w-4" /> Remove</button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {open && <ParentEditor parent={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void qc.invalidateQueries({ queryKey: ["creator-parents"] }); }} />}
+      {openParent && <ParentEditor parent={openParent} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); void qc.invalidateQueries({ queryKey: ["creator-parents"] }); }} />}
       {creating && <CreatePerson kind="parent" onClose={() => setCreating(false)} onSaved={() => void qc.invalidateQueries({ queryKey: ["creator-parents"] })} />}
     </>
+  );
+}
+
+/** Compact inline virtue team picker for a child at a school that uses virtue teams. */
+function ChildVirtueTeamRow({ child, disabled = false }: { child: ParentChildRow; disabled?: boolean }) {
+  const qc = useQueryClient();
+  const [team, setTeam] = useState(child.team ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setTeam(child.team ?? "");
+  }, [child.team]);
+
+  const teams = child.teams ?? [];
+  const selectedTeam = teams.find((t) => t.id === team);
+  const requestedTeamId = child.requestedTeam ?? "";
+  const showRequested = Boolean(requestedTeamId && requestedTeamId !== team);
+  const requestedTeamName = teams.find((t) => t.id === requestedTeamId)?.name ?? requestedTeamId;
+
+  const assignTeam = async (nextTeam: string) => {
+    if (nextTeam === team || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ ok: boolean; team: string }>(`/players/${child.playerId}/team-request/decide`, {
+        method: "POST",
+        body: { team: nextTeam },
+      });
+      setTeam(res?.team ?? nextTeam);
+      await qc.invalidateQueries({ queryKey: ["creator-parents"] });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl bg-page/60 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold text-navy">{child.name}</span>
+        <div className="flex items-center gap-1.5">
+          {selectedTeam && (
+            <span
+              className="h-3 w-3 shrink-0 rounded-full ring-1 ring-black/15"
+              style={{ backgroundColor: selectedTeam.color }}
+              aria-hidden
+              title={selectedTeam.name}
+            />
+          )}
+          <select
+            className="field !w-auto min-w-[10.5rem] max-w-full"
+            aria-label="Virtue team"
+            value={team}
+            disabled={busy || disabled}
+            onChange={(e) => void assignTeam(e.target.value)}
+          >
+            <option value="">Choose a team</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+        </div>
+        {!team && <span className="chip bg-warn/15 text-warn">No team yet</span>}
+        {showRequested && (
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-slate">
+            <span>Parent chose: <strong className="font-semibold text-navy">{requestedTeamName}</strong></span>
+            <button
+              type="button"
+              disabled={busy || disabled}
+              onClick={() => void assignTeam(requestedTeamId)}
+              className="rounded-full bg-brand/10 px-2.5 py-1 text-xs font-bold text-brand hover:bg-brand/20 disabled:opacity-50"
+            >
+              Connect
+            </button>
+          </span>
+        )}
+        {busy && <span className="text-xs text-slate">Saving…</span>}
+      </div>
+      {error && <p className="mt-1 text-xs font-semibold text-bad">{error}</p>}
+    </div>
   );
 }
 
@@ -705,12 +817,13 @@ function ChildPicker({ value, onChange }: { value: number[]; onChange: (v: numbe
   );
 }
 
-function ParentEditor({ parent, onClose, onSaved }: { parent: any; onClose: () => void; onSaved: () => void }) {
+function ParentEditor({ parent, onClose, onSaved }: { parent: ParentUserRow; onClose: () => void; onSaved: () => void }) {
   const intramurals = useAllIntramurals();
   const [f, setF] = useState({ name: parent.name, email: parent.email, phone: parent.phone ?? "", status: parent.status });
   const [assignedIntramurals, setAssignedIntramurals] = useState<number[]>(parent.intramurals ?? []);
-  const [children, setChildren] = useState<number[]>(parent.children.map((c: any) => c.playerId));
+  const [children, setChildren] = useState<number[]>(parent.children.map((c) => c.playerId));
   const [error, setError] = useState("");
+  const virtueChildren = parent.children.filter((c) => c.hasVirtueTeams === true);
   const save = async () => {
     setError("");
     try {
@@ -738,6 +851,16 @@ function ParentEditor({ parent, onClose, onSaved }: { parent: any; onClose: () =
         <div><label className="label" htmlFor="pem">Email</label><input id="pem" type="email" className="field" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
         <ParentIntramuralPicker value={assignedIntramurals} onChange={setAssignedIntramurals} intramurals={intramurals.data ?? []} />
         <ChildPicker value={children} onChange={setChildren} />
+        {virtueChildren.length > 0 && (
+          <fieldset className="grid gap-2">
+            <legend className="label">Virtue teams</legend>
+            <div className="grid gap-2">
+              {virtueChildren.map((c) => (
+                <ChildVirtueTeamRow key={c.playerId} child={c} />
+              ))}
+            </div>
+          </fieldset>
+        )}
         {error && <Notice tone="bad">{error}</Notice>}
         <button className="btn-primary" onClick={save}>Save parent</button>
         <TempPassword userId={parent.id} name={parent.name} />

@@ -182,7 +182,7 @@ export async function registerPlayer(me: Me, input: z.infer<typeof playerInput>)
 // ---- tally ---------------------------------------------------------------------------------
 
 /** The Rafiki Games house-point buttons: -50 is a correction, the rest are awards. */
-export const VIRTUE_AMOUNTS = [-50, 50, 100, 200];
+export const VIRTUE_AMOUNTS = [-50, -10, 10, 20, 50, 100, 200];
 
 export const tallyInput = z.object({
   intramuralId: z.number().int(),
@@ -195,11 +195,22 @@ export const tallyInput = z.object({
   opponentPoints: z.number().int().min(0).max(50).default(0),
   category: z.string().max(40).default(""),
   note: z.string().max(500).default(""),
+  /** Virtue points for one child: they count for that child's team. */
+  playerId: z.number().int().nullable().optional(),
 });
 
 export async function addTally(me: Me, input: z.infer<typeof tallyInput>) {
   requireStaff(me);
   await requirePermission(me, "tally.write", input.intramuralId);
+  if (input.playerId && input.kind === "virtue_points") {
+    const kid = await one<{ intramuralId: number; team: string; category: string }>(
+      `SELECT intramural_id AS "intramuralId", team, category FROM players WHERE id = $1 AND active`,
+      [input.playerId],
+    );
+    if (!kid || kid.intramuralId !== input.intramuralId) throw new HttpError(400, "That child is not in this intramural");
+    if (!kid.team) throw new HttpError(400, "Connect this child to a virtue team first");
+    input = { ...input, team: kid.team, category: input.category || kid.category };
+  }
   if (input.kind === "virtue_points" || input.kind === "sportsmanship") {
     // Any coach on the intramural adds virtue points per team, like the Rafiki Games house points.
     const im = await one<{ hasVirtueTeams: boolean; teams: { id: string }[] }>(
@@ -211,7 +222,7 @@ export async function addTally(me: Me, input: z.infer<typeof tallyInput>) {
     }
     if (im?.hasVirtueTeams && !(im.teams ?? []).some((t) => t.id === input.team)) throw new HttpError(400, "Choose one of the virtue teams");
     if (input.kind === "virtue_points" && !VIRTUE_AMOUNTS.includes(input.points) && input.points !== 1) {
-      throw new HttpError(400, "Virtue points are given as -50, +50, +100 or +200");
+      throw new HttpError(400, "Virtue points are given as -50, -10, +10, +20, +50, +100 or +200");
     }
   }
   if (input.kind !== "virtue_points" && input.points > 50) throw new HttpError(400, "That score is too high");
@@ -220,11 +231,11 @@ export async function addTally(me: Me, input: z.infer<typeof tallyInput>) {
   }
   if (input.sessionId && (await sessionIntramural(input.sessionId)) !== input.intramuralId) throw new HttpError(400, "That session is not in this intramural");
   const row = await one(
-    `INSERT INTO tally_events (intramural_id, session_id, kind, team, opponent, points, opponent_points, category, note, recorded_by, client_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+    `INSERT INTO tally_events (intramural_id, session_id, kind, team, opponent, points, opponent_points, category, note, recorded_by, client_id, player_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      ON CONFLICT (client_id) DO NOTHING RETURNING id`,
     [input.intramuralId, input.sessionId ?? null, input.kind, input.team, input.opponent, input.points, input.opponentPoints,
-     input.category, input.note, me.id, input.clientId ?? null],
+     input.category, input.note, me.id, input.clientId ?? null, input.kind === "virtue_points" ? input.playerId ?? null : null],
   );
   return { id: row?.id ?? null, duplicate: !row };
 }
