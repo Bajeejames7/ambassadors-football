@@ -142,6 +142,66 @@ function VirtueTeamCard({ standings, teamId, firstName }: { standings: VirtueSta
   );
 }
 
+/**
+ * Rafiki only: the parent picks their child's virtue team; the coordinator confirms it.
+ * Shown until a team is confirmed, and as a small "ask to change" option after.
+ */
+function TeamChooser({ child, teams, current, requested, preview }: { child: Child; teams: VirtueStanding[]; current?: string; requested?: string | null; preview?: boolean }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(!current);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const nameOf = (id?: string | null) => teams.find((t) => t.id === id)?.name ?? id ?? "";
+  const pick = async (team: string) => {
+    setBusy(team);
+    setErr("");
+    try {
+      await api(`/players/${child.id}/team-request`, { method: "PUT", body: { team } });
+      await qc.invalidateQueries({ queryKey: ["overview", child.id] });
+      setOpen(false);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (requested && requested !== current && !open) {
+    return (
+      <div className="sheet mb-3 text-[15px]">
+        <p className="font-bold text-navy">You chose the {nameOf(requested)} team for {child.firstName}</p>
+        <p className="mt-1 text-sm text-slate">Waiting for the coordinator to connect {child.firstName} to the team. You'll get an alert.</p>
+        {!preview && <button type="button" className="btn-ghost mt-2 min-h-10 px-3 text-sm" onClick={() => setOpen(true)}>Change choice</button>}
+      </div>
+    );
+  }
+  if (current && !open) {
+    return preview ? null : (
+      <button type="button" className="mb-3 text-sm font-semibold text-white/85 underline" onClick={() => setOpen(true)}>
+        Ask for a different team for {child.firstName}
+      </button>
+    );
+  }
+  return (
+    <div className="sheet mb-3">
+      <p className="font-bold text-navy">{current ? `Ask for a different team for ${child.firstName}` : `Choose ${child.firstName}'s virtue team`}</p>
+      <p className="mt-1 text-sm text-slate">Rafiki Classical has four virtue teams. Pick one, and the coordinator connects {child.firstName} to it.</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {teams.map((t) => (
+          <button key={t.id} type="button" disabled={preview || busy !== null || t.id === current}
+            onClick={() => pick(t.id)}
+            className="min-h-14 rounded-2xl px-3 text-left font-bold ring-1 ring-black/5 transition active:scale-95 disabled:opacity-50"
+            style={{ background: t.color, color: (() => { const n = parseInt(t.color.replace("#", "").padEnd(6, "0").slice(0, 6), 16); return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160 ? "#0F2147" : "#fff"; })() }}>
+            {busy === t.id ? "Saving…" : t.name}
+            {t.id === requested && <span className="block text-xs font-semibold opacity-90">Your choice</span>}
+          </button>
+        ))}
+      </div>
+      {err && <p className="mt-2 text-sm text-bad">{err}</p>}
+      {current && <button type="button" className="mt-2 text-sm font-semibold text-slate underline" onClick={() => setOpen(false)}>Cancel</button>}
+    </div>
+  );
+}
+
 export function ChildDashboard({ child, preview = false, summary = false }: { child: Child; preview?: boolean; summary?: boolean }) {
   const qc = useQueryClient();
   const [mpesaPay, setMpesaPay] = useState<{ amount: number } | null>(null);
@@ -181,10 +241,13 @@ export function ChildDashboard({ child, preview = false, summary = false }: { ch
   const mpesaEnabled = child.mpesa || overview.data?.payment.mpesaEnabled;
   const virtueSchool = hasVirtueTeams(overview.data?.player ?? child);
   const standings = ((overview.data as (Overview & { virtueStandings?: VirtueStanding[] | null }) | undefined)?.virtueStandings) ?? null;
+  const requestedTeam = (overview.data?.player as { requestedTeam?: string | null } | undefined)?.requestedTeam ?? null;
   const teamCard = virtueSchool && standings && standings.length > 0 && (
     <>
-      <SectionTitle>Virtue team points</SectionTitle>
-      <VirtueTeamCard standings={standings} teamId={overview.data?.player.team?.id} firstName={child.firstName} />
+      <SectionTitle>Virtue team</SectionTitle>
+      <TeamChooser key={`${overview.data?.player.team?.id ?? ""}-${requestedTeam ?? ""}`} child={child} teams={standings}
+        current={overview.data?.player.team?.id} requested={requestedTeam} preview={preview} />
+      {overview.data?.player.team && <VirtueTeamCard standings={standings} teamId={overview.data.player.team.id} firstName={child.firstName} />}
     </>
   );
 

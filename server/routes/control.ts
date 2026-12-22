@@ -272,6 +272,7 @@ controlRoutes.get("/players/:id/overview", async (req, res) => {
   if (canSeePayments) await ensureTermFees([p.intramuralId]);
   const player = await one(
     `SELECT p.id, p.first_name AS "firstName", p.last_name AS "lastName", p.category AS "ageGroup", p.team,
+            nullif(p.requested_team, '') AS "requestedTeam",
             i.id AS "intramuralId", i.name AS "intramuralName", i.program_mode AS "programMode",
             i.has_virtue_teams AS "hasVirtueTeams", i.teams,
             i.location, i.dress_code AS "dressCode", i.categories, i.requirements,

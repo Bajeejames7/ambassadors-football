@@ -644,6 +644,14 @@ const migrations: { id: string; sql: string }[] = [
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar text NOT NULL DEFAULT '';
     `,
   },
+  {
+    id: "009_virtue_team_requests",
+    sql: `
+      -- A parent picks their child's virtue team (Rafiki only); an admin confirms it into players.team.
+      ALTER TABLE players ADD COLUMN IF NOT EXISTS requested_team text NOT NULL DEFAULT '';
+      ALTER TABLE players ADD COLUMN IF NOT EXISTS requested_team_at timestamptz;
+    `,
+  },
 ];
 
 export async function migrate(): Promise<void> {

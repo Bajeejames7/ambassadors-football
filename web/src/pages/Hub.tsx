@@ -4,7 +4,7 @@ import { EditIntramuralModal } from "../components/EditIntramural";
 import { cssPhoto, photoForHubTab } from "../lib/photos";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, BookOpen, ChevronRight, Megaphone, Search, Send, Trash2 } from "lucide-react";
+import { Award, BookOpen, Megaphone, Send, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cached, enqueue, useOffline } from "../lib/offline";
@@ -280,12 +280,142 @@ function UpdatesTab({ i }: { i: Intramural }) {
   );
 }
 
+interface TeamRequest {
+  id: number;
+  firstName: string;
+  lastName: string;
+  category: string;
+  team: string;
+  requestedTeam: string;
+  requestedAt: string;
+}
+
+function VirtueTeamRequests({ i }: { i: Intramural }) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["team-requests", i.id],
+    queryFn: () => api<TeamRequest[]>(`/intramurals/${i.id}/team-requests`),
+  });
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+
+  const list = q.data ?? [];
+  const teamById = (tid: string) => i.teams.find((t) => t.id === tid);
+
+  const decide = async (req: TeamRequest, body: { team?: string; decline?: boolean }) => {
+    setBusyId(req.id);
+    setMsg(null);
+    try {
+      const res = await api<{ ok: boolean; team: string }>(`/players/${req.id}/team-request/decide`, {
+        method: "POST",
+        body,
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["team-requests", i.id] }),
+        qc.invalidateQueries({ queryKey: ["players", i.id] }),
+      ]);
+      if (body.decline) {
+        setMsg({ tone: "good", text: `Declined ${req.firstName}'s team choice.` });
+      } else {
+        const finalId = res.team || body.team || req.requestedTeam;
+        const finalName = teamById(finalId)?.name ?? finalId;
+        setMsg({ tone: "good", text: `Connected ${req.firstName} to ${finalName}.` });
+      }
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (list.length === 0) {
+    return msg ? <div className="mb-3"><Notice tone={msg.tone}>{msg.text}</Notice></div> : null;
+  }
+
+  return (
+    <div className="sheet mb-4 grid gap-3">
+      <h2 className="condensed text-lg text-navy">Virtue team choices from parents</h2>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      <ul className="divide-y divide-line">
+        {list.map((req) => {
+          const chosen = teamById(req.requestedTeam);
+          const chosenName = chosen?.name ?? req.requestedTeam;
+          const current = req.team ? teamById(req.team) : undefined;
+          const currentName = current?.name ?? req.team;
+          const disabled = busyId === req.id;
+          return (
+            <li key={req.id} className="grid gap-2 py-3 first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <p className="text-[15px]">
+                  <Link to={`/players/${req.id}`} className="font-bold text-navy hover:underline">
+                    {req.firstName} {req.lastName}
+                  </Link>
+                  {req.category && <span className="text-sm text-slate"> · {req.category}</span>}
+                </p>
+                <p className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-navy">
+                    <span
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: chosen?.color ?? "#64748b" }}
+                      aria-hidden
+                    />
+                    {chosenName}
+                  </span>
+                  {req.team && <span className="text-slate">(currently {currentName})</span>}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={disabled}
+                  onClick={() => void decide(req, {})}
+                >
+                  Connect to {chosenName}
+                </button>
+                <select
+                  className="field w-auto text-sm"
+                  aria-label={`Or choose another team for ${req.firstName} ${req.lastName}`}
+                  value=""
+                  disabled={disabled}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v) void decide(req, { team: v });
+                  }}
+                >
+                  <option value="">Or choose another team</option>
+                  {i.teams.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (!confirm(`Decline ${req.firstName} ${req.lastName}'s choice of ${chosenName}?`)) return;
+                    void decide(req, { decline: true });
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function PlayersTab({ i }: { i: Intramural }) {
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
+  const canRegister = i.myPermissions.includes("players.register");
   return (
     <>
-      <CoachPlayersTab i={i} onAddPlayer={i.myPermissions.includes("players.register") ? () => setAdding(true) : undefined} />
+      {hasVirtueTeams(i) && canRegister && <VirtueTeamRequests i={i} />}
+      <CoachPlayersTab i={i} onAddPlayer={canRegister ? () => setAdding(true) : undefined} />
       {adding && <AddPlayer i={i} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); void qc.invalidateQueries({ queryKey: ["players", i.id] }); }} />}
     </>
   );
@@ -376,6 +506,8 @@ export function PlayerPage() {
   const [fb, setFb] = useState({ category: "Teamwork", rating: 4, note: "", visibleToParent: true });
   const [scores, setScores] = useState<Record<string, number>>({});
   const [award, setAward] = useState({ award: "", virtue: "", reason: "" });
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamErr, setTeamErr] = useState("");
   if (q.isLoading) return <Spinner />;
   if (q.error) return <ErrorNote error={q.error} />;
   const p = q.data;
@@ -401,9 +533,38 @@ export function PlayerPage() {
     setMsg("Award given. The parents are told.");
     refresh();
   };
+  const school = intramural.data;
   const virtueEnabled = hasVirtueTeams(
-    intramural.data ?? { slug: pl.intramuralSlug ?? pl.slug, hasVirtueTeams: pl.hasVirtueTeams },
+    school ?? { slug: pl.intramuralSlug ?? pl.slug, hasVirtueTeams: pl.hasVirtueTeams },
   );
+  const canAssignTeam = virtueEnabled && !!school && school.teams.length > 0 && school.myPermissions.includes("players.register");
+  const currentTeam: string = pl.team || "";
+  const requestedTeam: string = pl.requestedTeam || "";
+  const teamById = (tid: string) => school?.teams.find((t) => t.id === tid);
+  const requestedTeamObj = requestedTeam ? teamById(requestedTeam) : undefined;
+  const requestedTeamName = requestedTeamObj?.name ?? requestedTeam;
+  const assignTeam = async (team?: string) => {
+    setTeamBusy(true);
+    setTeamErr("");
+    try {
+      const res = await api<{ ok: boolean; team: string }>(`/players/${id}/team-request/decide`, {
+        method: "POST",
+        body: team ? { team } : {},
+      });
+      const finalId = res.team || team || requestedTeam;
+      const finalName = teamById(finalId)?.name ?? finalId;
+      setMsg(finalName ? `Connected to ${finalName}.` : "Virtue team updated.");
+      await Promise.all([
+        q.refetch(),
+        qc.invalidateQueries({ queryKey: ["team-requests", pl.intramuralId] }),
+        qc.invalidateQueries({ queryKey: ["players", pl.intramuralId] }),
+      ]);
+    } catch (err) {
+      setTeamErr((err as Error).message);
+    } finally {
+      setTeamBusy(false);
+    }
+  };
   return (
     <>
       <PageTitle banner title={`${pl.firstName} ${pl.lastName}`} sub={[pl.intramuralName, pl.category, virtueEnabled ? pl.team : ""].filter(Boolean).join(" · ")} />
@@ -422,6 +583,58 @@ export function PlayerPage() {
           {pl.medicalNotes && <p className="mt-2 rounded-lg bg-bad/10 p-2 text-sm text-bad">Medical: {pl.medicalNotes}</p>}
         </div>
       </div>
+
+      {canAssignTeam && school && (
+        <>
+          <SectionTitle>Virtue team</SectionTitle>
+          <div className="sheet grid gap-3">
+            <div>
+              <label className="label" htmlFor="pl-virtue-team">Virtue team</label>
+              <select
+                id="pl-virtue-team"
+                className="field"
+                value={currentTeam}
+                disabled={teamBusy}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v && v !== currentTeam) void assignTeam(v);
+                }}
+              >
+                <option value="" disabled={!!currentTeam}>No team</option>
+                {school.teams.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </div>
+            {requestedTeam && requestedTeam !== currentTeam && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-page px-3 py-2 text-sm">
+                <span className="flex items-center gap-1.5 text-ink">
+                  Parent chose:
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-navy">
+                    {requestedTeamObj && (
+                      <span
+                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: requestedTeamObj.color }}
+                        aria-hidden
+                      />
+                    )}
+                    {requestedTeamName}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={teamBusy}
+                  onClick={() => void assignTeam()}
+                >
+                  Connect
+                </button>
+              </div>
+            )}
+            {teamErr && <Notice tone="bad">{teamErr}</Notice>}
+          </div>
+        </>
+      )}
 
       <SectionTitle>Virtues</SectionTitle>
       <div className="sheet">

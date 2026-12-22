@@ -890,6 +890,34 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     expect((await api().delete("/api/me/avatar").set(auth(coach)).expect(200)).body.avatarUrl).toBeNull();
   });
 
+  it("parent picks the virtue team at Rafiki and an admin connects the child to it", async () => {
+    await query(`UPDATE players SET team = '' WHERE id = $1`, [childId]);
+    // Only real team ids; only the child's own parent.
+    expect((await api().put(`/api/players/${childId}/team-request`).set(auth(parent)).send({ team: "nope" })).status).toBe(400);
+    expect((await api().put(`/api/players/${childId}/team-request`).set(auth(strangerParent)).send({ team: "wisdom" })).status).toBe(403);
+    await api().put(`/api/players/${childId}/team-request`).set(auth(parent)).send({ team: "wisdom" }).expect(200);
+    expect((await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body.player.requestedTeam).toBe("wisdom");
+
+    // Admin sees the request and the notification, then connects the child.
+    const list = (await api().get(`/api/intramurals/${rafiki}/team-requests`).set(auth(admin)).expect(200)).body;
+    expect(list.find((r: { id: number }) => r.id === childId).requestedTeam).toBe("wisdom");
+    expect((await api().get(`/api/intramurals/${rafiki}/team-requests`).set(auth(parent))).status).toBe(403);
+    await api().post(`/api/players/${childId}/team-request/decide`).set(auth(admin)).send({}).expect(200);
+    const ov = (await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body;
+    expect(ov.player.team.id).toBe("wisdom");
+    expect(ov.player.requestedTeam).toBeNull();
+    const notes = (await api().get("/api/notifications").set(auth(parent)).expect(200)).body;
+    const list2 = Array.isArray(notes) ? notes : notes.notifications;
+    expect(list2.some((n: { title: string }) => /is on the Wisdom team/.test(n.title))).toBe(true);
+
+    // Admin can place the child on a different team, or decline a new choice.
+    await api().put(`/api/players/${childId}/team-request`).set(auth(parent)).send({ team: "justice" }).expect(200);
+    await api().post(`/api/players/${childId}/team-request/decide`).set(auth(admin)).send({ decline: true }).expect(200);
+    expect((await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body.player.team.id).toBe("wisdom");
+    await api().post(`/api/players/${childId}/team-request/decide`).set(auth(admin)).send({ team: "fortitude" }).expect(200);
+    expect((await api().get(`/api/players/${childId}/overview`).set(auth(parent)).expect(200)).body.player.team.id).toBe("fortitude");
+  });
+
   it("supports GET/PUT /api/control/daraja for Admins and Super Admins only", async () => {
     expect((await api().get("/api/control/daraja").set(auth(coach))).status).toBe(403);
     expect((await api().get("/api/control/daraja").set(auth(parent))).status).toBe(403);
