@@ -8,7 +8,7 @@ import { config } from "../config.js";
 import { one, query, transaction } from "../db.js";
 import { isDate, today } from "../util.js";
 import { CONFIG_FIELDS, ensureTermFees, paymentCard } from "../lib/termfees.js";
-import { callbackUrl, syncDarajaSettings } from "../lib/mpesa.js";
+import { callbackUrl, syncDarajaSettings, testDarajaConnection } from "../lib/mpesa.js";
 
 /** Public: the "Register a Child" link for the parent login page. */
 export const publicControlRoutes = Router();
@@ -200,6 +200,15 @@ const darajaInput = z.object({
   (d) => d.mode !== "production" || !d.callbackBaseUrl || d.callbackBaseUrl.startsWith("https://"),
   { message: "Production Daraja callbacks must use https://", path: ["callbackBaseUrl"] },
 );
+
+controlRoutes.post("/control/daraja/test", async (req, res) => {
+  requireSuperAdmin(me(req));
+  try {
+    res.json({ ok: true, message: await testDarajaConnection() });
+  } catch (err) {
+    res.json({ ok: false, message: err instanceof Error ? err.message : "Could not reach Safaricom" });
+  }
+});
 
 controlRoutes.put("/control/daraja", async (req, res) => {
   const user = me(req);

@@ -3,6 +3,8 @@
 // service worker keeps a copy on the phone, so they still show offline.
 // If one can't load, the app's own hero.jpg shows underneath, then plain navy.
 
+import { BASE } from "./base";
+
 const UP = "https://ambassadorsfootball.org/wp-content/uploads/";
 
 export const PHOTOS = {
@@ -14,6 +16,8 @@ export const PHOTOS = {
   campStudy: `${UP}2026/01/toward-the-goal-study-during-summer-camp-in-kenya-1024x768.jpg`,
   outreach: `${UP}2026/01/ambassadors-football-community-outreach-in-kenya-v2-1024x768.jpg`,
   bibleLesson: `${UP}2026/01/leading-a-bible-lesson-during-a-soccer-ministry-tour-in-kenya-819x1024.jpg`,
+  // Home screens of the staff app and the parent portal (shipped with the app).
+  footballs: `${BASE}backgrounds/footballs.jpg`,
 } as const;
 
 export type PhotoKey = keyof typeof PHOTOS;
@@ -32,7 +36,8 @@ export function photoForPath(path: string, role?: string): PhotoKey {
   if (path.startsWith("/child/")) return "kidsPlaying";
   if (path.startsWith("/notifications")) return "rosslynHuddle";
   if (path.startsWith("/account")) return "bibleLesson";
-  return role === "parent" ? "outreach" : "kidsPlaying";
+  // Home of both the staff app and the parent portal.
+  return "footballs";
 }
 
 /** Each school or club gets its own photo where the site has one. */

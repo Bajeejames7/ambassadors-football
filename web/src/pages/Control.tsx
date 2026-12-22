@@ -160,6 +160,7 @@ interface DarajaConfig {
   hasConsumerSecret: boolean;
   hasPasskey: boolean;
   callbackBaseUrl: string;
+  callbackUrl?: string;
   configured?: boolean;
   updatedAt?: string | null;
 }
@@ -197,13 +198,27 @@ function DarajaConfigCard({ canEdit }: { canEdit: boolean }) {
   const isMock = (d?.mode ?? f.mode) === "mock";
   const isConfigured =
     d?.configured ??
-    (isMock || Boolean(d?.shortcode && d?.consumerKey && d?.hasConsumerSecret && d?.hasPasskey && d?.callbackBaseUrl));
+    (isMock || Boolean(d?.shortcode && d?.consumerKey && d?.hasConsumerSecret && d?.hasPasskey));
 
   const statusBadge = isMock
     ? { label: "Mock / Demo mode", cls: "bg-warn/15 text-warn" }
     : isConfigured
       ? { label: `Configured · ${d?.mode === "production" ? "Production" : "Sandbox"}`, cls: "bg-good/15 text-good" }
       : { label: "Credentials incomplete", cls: "bg-bad/10 text-bad" };
+
+  const [testing, setTesting] = useState(false);
+  const test = async () => {
+    setTesting(true);
+    setMsg(null);
+    try {
+      const r = await api<{ ok: boolean; message: string }>("/control/daraja/test", { method: "POST", body: {} });
+      setMsg({ tone: r.ok ? "good" : "bad", text: r.message });
+    } catch (err) {
+      setMsg({ tone: "bad", text: (err as Error).message });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,8 +259,13 @@ function DarajaConfigCard({ canEdit }: { canEdit: boolean }) {
             <Smartphone className="h-4 w-4 text-good" aria-hidden /> M-PESA Daraja API Configuration
           </p>
           <p className="mt-0.5 text-sm text-slate">
-            Controls Lipa Na M-PESA Online (STK Push) credentials across all parent payment flows. Secrets stay encrypted on the server.
+            Lipa Na M-PESA Online (STK Push) for every parent payment. Saved secrets are kept on the server and never shown again.
           </p>
+          <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-sm text-slate">
+            <li>Once Safaricom approves your Daraja app (Go Live), choose <b>Production</b>.</li>
+            <li>Enter the Business Shortcode, Consumer Key, Consumer Secret and Passkey from the Daraja portal.</li>
+            <li>Save, then press <b>Test connection</b>. Set each school's Paybill or Till under payment settings below.</li>
+          </ol>
         </div>
         {!q.isLoading && <span className={`chip shrink-0 ${statusBadge.cls}`}>{statusBadge.label}</span>}
       </div>
@@ -333,7 +353,12 @@ function DarajaConfigCard({ canEdit }: { canEdit: boolean }) {
           </div>
 
           <div>
-            <label className="label" htmlFor="daraja-callback">Callback Base URL</label>
+            {d?.callbackUrl && (
+              <p className="mb-2 rounded-lg bg-page px-3 py-2 text-xs text-slate">
+                Safaricom sends payment confirmations to <code className="break-all text-navy">{d.callbackUrl}</code>. This is set automatically.
+              </p>
+            )}
+            <label className="label" htmlFor="daraja-callback">Callback Base URL override (optional)</label>
             <input
               id="daraja-callback"
               type="url"
@@ -342,13 +367,18 @@ function DarajaConfigCard({ canEdit }: { canEdit: boolean }) {
               value={f.callbackBaseUrl}
               onChange={(e) => setF((x) => ({ ...x, callbackBaseUrl: e.target.value }))}
             />
-            <p className="mt-1 text-xs text-slate">Public HTTPS base URL where Safaricom posts STK Push payment callbacks.</p>
+            <p className="mt-1 text-xs text-slate">Leave empty to use the app's own address. Only fill this in if the app moves to a different domain.</p>
           </div>
 
           {canEdit && (
-            <button className="btn-primary justify-self-start" disabled={busy}>
-              {busy && <LoaderCircle className="h-4 w-4 animate-spin" />} Save Daraja config
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary" disabled={busy}>
+                {busy && <LoaderCircle className="h-4 w-4 animate-spin" />} Save Daraja config
+              </button>
+              <button type="button" className="btn-ghost" disabled={busy || testing} onClick={test}>
+                {testing && <LoaderCircle className="h-4 w-4 animate-spin" />} Test connection
+              </button>
+            </div>
           )}
           {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
         </fieldset>

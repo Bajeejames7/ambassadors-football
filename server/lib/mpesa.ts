@@ -116,6 +116,25 @@ async function accessToken(): Promise<string> {
   return cachedToken.token;
 }
 
+/**
+ * "Test connection" in Control: asks Safaricom for an access token with the saved
+ * keys. Proves the consumer key/secret and environment are right without charging
+ * anyone. (Shortcode and passkey are only checked by a real STK push.)
+ */
+export async function testDarajaConnection(): Promise<string> {
+  if (config.mpesa.mode === "mock") return "Mock mode: payments are simulated and Safaricom is not contacted.";
+  const missing = [
+    !config.mpesa.shortcode && "Business Shortcode",
+    !config.mpesa.consumerKey && "Consumer Key",
+    !config.mpesa.consumerSecret && "Consumer Secret",
+    !config.mpesa.passkey && "Passkey",
+  ].filter(Boolean);
+  if (missing.length) throw new Error(`Still missing: ${missing.join(", ")}.`);
+  clearMpesaTokenCache();
+  await accessToken();
+  return `Connected to Safaricom ${config.mpesa.mode === "production" ? "Production" : "Sandbox"}. Your consumer key and secret are accepted. Payments will go to shortcode ${config.mpesa.shortcode}.`;
+}
+
 /** YYYYMMDDHHmmss in Nairobi time, as Daraja expects. */
 export function darajaTimestamp(date = new Date()): string {
   const parts = Object.fromEntries(

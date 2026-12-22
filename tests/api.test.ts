@@ -802,4 +802,11 @@ describe("Headmaster, Rafiki-only Virtue Teams, Coach Age-Group Isolation & Dara
     ).body;
     expect(restored.mode).toBe("mock");
   });
+
+  it("tests the Daraja connection for super admins only, without calling Safaricom in mock mode", async () => {
+    expect((await api().post("/api/control/daraja/test").set(auth(coach))).status).toBe(403);
+    const res = (await api().post("/api/control/daraja/test").set(auth(admin)).expect(200)).body;
+    expect(res.ok).toBe(true);
+    expect(res.message).toMatch(/Mock mode/);
+  });
 });
